@@ -112,7 +112,7 @@ func (s *collectionStore) counter(collection string, path string) float64 {
 }
 
 func newTestProcessor(t *testing.T, s batchStore) *processor {
-	return &processor{store: s, opts: projectionOptions(testSettings(t, nil)), cache: newRefCache()}
+	return &processor{store: s, opts: projectionOptions(testSettings(t, nil)), cache: newRefCache(), internal: newInternalFilter()}
 }
 
 func TestBatchRetriesPerCollection(t *testing.T) {

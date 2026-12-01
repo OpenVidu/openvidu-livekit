@@ -48,6 +48,7 @@ type fakeStore struct {
 	stats       int
 	increments  int
 	heartbeats  int
+	hostedRooms int32
 	stops       int
 }
 
@@ -122,10 +123,11 @@ func (f *fakeStore) Tracks(context.Context, []string, []string) (map[string]proj
 	return map[string]projection.TrackRef{}, map[string][]string{}, nil
 }
 
-func (f *fakeStore) Heartbeat(context.Context, string, store.NodeHeartbeat, time.Time) error {
+func (f *fakeStore) Heartbeat(_ context.Context, _ string, heartbeat store.NodeHeartbeat, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.heartbeats++
+	f.hostedRooms += heartbeat.HostedRooms
 	return nil
 }
 
@@ -352,6 +354,26 @@ func TestHeartbeatOnIdleTicks(t *testing.T) {
 	require.NoError(t, w.tick(context.Background()))
 	require.NoError(t, w.tick(context.Background()))
 	require.Equal(t, 2, store.heartbeats)
+}
+
+func TestInternalRoomsOfTheNode(t *testing.T) {
+	t.Run("Internal room left out: no hosted room", func(t *testing.T) {
+		store := &fakeStore{}
+		w := newWriter(store, testSettings(t, nil), Node{ID: testNode}, newMetrics())
+		var ev events
+		created := ev.roomCreated("RM_i", "room-RM_i", at("0s"))
+		created.Room.Metadata = `{"createdBy":"meet.chatStore","openvidu.internal":"meet"}`
+		w.enqueueEvents([]*livekit.AnalyticsEvent{created})
+		require.NoError(t, w.tick(context.Background()))
+		require.Equal(t, 1, store.heartbeats)
+		require.Zero(t, store.hostedRooms)
+		require.Empty(t, store.writtenEvents())
+		require.Zero(t, store.increments)
+
+		w.enqueueEvents([]*livekit.AnalyticsEvent{ev.roomCreated("RM_1", "room-RM_1", at("1s"))})
+		require.NoError(t, w.tick(context.Background()))
+		require.EqualValues(t, 1, store.hostedRooms, "a room without the mark is hosted")
+	})
 }
 
 func TestRateLimitedLog(t *testing.T) {

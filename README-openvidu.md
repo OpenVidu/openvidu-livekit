@@ -90,6 +90,8 @@ Every `interval`, each node writes one batch: rooms, participants, tracks, subsc
 
 Each room records its topology from two peaks of its STANDARD sessions: the most active at once (`participants.peakActive`, N) and the most of them active at once that have sent media (`participants.peakPublishers`, P). A session has sent media from its first track published unmuted or later unmuted, until it leaves. The `topology` is `empty` (N = 0), `single_participant` (N = 1), `no_publishers` (P = 0), `one_to_one` (N = 2), `one_to_many` (P = 1) or `many_to_many`, and `features.recording` is set once an egress of the room with a `file` or `segments` output reaches `active`. When a room ends, through its `ROOM_ENDED` or the reconciler, the hourly and daily rollups of its end bucket count it in `rooms.byTopology`, `rooms.recorded` and `rooms.bySize.<range>`, the range of its N (`0-5`, `6-10`, `11-25`, `26-50`, `51-100`, `101+`). A room written by an earlier version gets no topology and is not counted.
 
+Internal services of OpenVidu products are not written, nor is anything about them: a hidden `AGENT` participant with a non-empty `openvidu.internal` attribute, and a room created with a non-empty `openvidu.internal` string in its JSON metadata, which is read for this even with `store_metadata: false` and never stored.
+
 Credentials (TURN passwords, storage keys, stream keys, tokens in URLs) are never stored: protocol messages go through an allow-list.
 
 ## Legacy data migration

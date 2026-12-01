@@ -18,6 +18,7 @@ package analytics
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -66,7 +67,7 @@ func newEnv(t *testing.T, client *mongo.Client, configure ...func(*openviduconfi
 	require.NoError(t, err)
 
 	return &testEnv{t: t, db: db, settings: settings, p: &processor{
-		store: store.New(db), opts: projectionOptions(settings), cache: newRefCache(),
+		store: store.New(db), opts: projectionOptions(settings), cache: newRefCache(), internal: newInternalFilter(),
 		onWriteErrors: func(err *store.WriteError) { t.Errorf("write rejected: %v", err) },
 	}}
 }
@@ -460,6 +461,143 @@ func TestWriter(t *testing.T) {
 		env.apply([]*livekit.AnalyticsEvent{ev.roomCreated("RM_1", "Daily", at("0s")), ev.joined("RM_1", agent, at("1s"))})
 
 		require.Equal(t, agent.Attributes, find[schema.ParticipantDocument](env, schema.CollectionParticipants, "PA_o").Attributes)
+	})
+
+	t.Run("Internal participant left out", func(t *testing.T) {
+		env := newEnv(t, client)
+		var ev events
+		alice := participantInfo("PA_a", "alice", livekit.ParticipantInfo_STANDARD, at("1s"))
+		agent := internalAgent("PA_m", "meet")
+		mic := microphoneTrack("TR_a")
+		env.apply([]*livekit.AnalyticsEvent{
+			ev.roomCreated("RM_1", "r", at("0s")),
+			ev.joined("RM_1", alice, at("1s")), ev.active("RM_1", alice, at("2s")),
+			ev.track(livekit.AnalyticsEventType_TRACK_PUBLISHED, "RM_1", alice, mic, at("3s")),
+			ev.joined("RM_1", agent, at("4s")), ev.active("RM_1", agent, at("5s")),
+			ev.subscription(livekit.AnalyticsEventType_TRACK_SUBSCRIBE_REQUESTED, "RM_1", "PA_m", mic, alice, at("6s")),
+			ev.subscription(livekit.AnalyticsEventType_TRACK_SUBSCRIBED, "RM_1", "PA_m", mic, alice, at("6s")),
+		}, []*livekit.AnalyticsStat{
+			stat("RM_1", "PA_a", "TR_a", livekit.StreamType_UPSTREAM, at("30s"), 4.5, 1000),
+			stat("RM_1", "PA_m", "TR_a", livekit.StreamType_DOWNSTREAM, at("30s"), 4.5, 900),
+		})
+		env.apply([]*livekit.AnalyticsEvent{
+			ev.left("RM_1", agent, at("1m"), livekit.DisconnectReason_CLIENT_INITIATED),
+			ev.left("RM_1", alice, at("2m"), livekit.DisconnectReason_CLIENT_INITIATED),
+			ev.roomEnded("RM_1", "r", at("0s"), at("2m"), livekit.RoomEndReason_ROOM_END_API_DELETE),
+		})
+
+		assertNotNamed(t, env, "PA_m")
+		room := find[schema.RoomDocument](env, schema.CollectionRooms, "RM_1")
+		require.Equal(t, map[string]int32{"STANDARD": 1}, room.Participants.ByKind)
+		require.False(t, room.Features.Agent)
+		require.Equal(t, schema.ByteTotals{Up: 1000}, room.Bytes)
+		for _, collection := range rollupCollections {
+			require.EqualValues(t, 1, count(env, collection, globalScope(bson.E{Key: "bytes", Value: bson.D{{Key: "up", Value: int64(1000)}}})),
+				collection)
+			require.Zero(t, count(env, collection, bson.D{{Key: "participants.byKind.AGENT", Value: bson.D{{Key: "$exists", Value: true}}}}),
+				collection)
+		}
+	})
+
+	t.Run("Track of an internal participant left out", func(t *testing.T) {
+		env := newEnv(t, client)
+		var ev events
+		alice := participantInfo("PA_a", "alice", livekit.ParticipantInfo_STANDARD, at("1s"))
+		agent := internalAgent("PA_m", "meet")
+		aliceMic, agentMic := microphoneTrack("TR_a"), microphoneTrack("TR_m")
+		env.apply([]*livekit.AnalyticsEvent{
+			ev.roomCreated("RM_1", "r", at("0s")),
+			ev.joined("RM_1", alice, at("1s")), ev.active("RM_1", alice, at("2s")),
+			ev.track(livekit.AnalyticsEventType_TRACK_PUBLISHED, "RM_1", alice, aliceMic, at("3s")),
+			ev.joined("RM_1", agent, at("1s")), ev.active("RM_1", agent, at("2s")),
+			ev.track(livekit.AnalyticsEventType_TRACK_PUBLISHED, "RM_1", agent, agentMic, at("3s")),
+			ev.subscription(livekit.AnalyticsEventType_TRACK_SUBSCRIBE_REQUESTED, "RM_1", "PA_a", agentMic, agent, at("4s")),
+			ev.subscription(livekit.AnalyticsEventType_TRACK_SUBSCRIBED, "RM_1", "PA_a", agentMic, agent, at("4s")),
+		}, []*livekit.AnalyticsStat{
+			stat("RM_1", "PA_m", "TR_m", livekit.StreamType_UPSTREAM, at("30s"), 4.5, 800),
+			stat("RM_1", "PA_a", "TR_m", livekit.StreamType_DOWNSTREAM, at("30s"), 4.5, 700),
+		})
+
+		assertNotNamed(t, env, "TR_m")
+		room := find[schema.RoomDocument](env, schema.CollectionRooms, "RM_1")
+		require.EqualValues(t, 1, *room.Participants.PeakPublishers)
+		require.Equal(t, "single_participant", room.Topology)
+	})
+
+	t.Run("Participants that are not internal services kept", func(t *testing.T) {
+		env := newEnv(t, client)
+		var ev events
+		standardWithMark := participantInfo("PA_1", "user", livekit.ParticipantInfo_STANDARD, at("1s"))
+		standardWithMark.Attributes = map[string]string{internalMark: "meet"}
+		visibleAgent := internalAgent("PA_2", "meet")
+		visibleAgent.Permission.Hidden = false
+		emptyMark := internalAgent("PA_3", "")
+		withoutMark := internalAgent("PA_4", "meet")
+		withoutMark.Attributes = nil
+		participants := []*livekit.ParticipantInfo{standardWithMark, visibleAgent, emptyMark, withoutMark}
+		batch := []*livekit.AnalyticsEvent{ev.roomCreated("RM_1", "r", at("0s"))}
+		for _, participant := range participants {
+			batch = append(batch, ev.joined("RM_1", participant, at("1s")))
+		}
+		env.apply(batch)
+
+		for _, participant := range participants {
+			sid := participant.GetSid()
+			find[schema.ParticipantDocument](env, schema.CollectionParticipants, sid)
+			require.EqualValues(t, 1, count(env, schema.CollectionEvents,
+				bson.D{{Key: "participantSid", Value: sid}, {Key: "type", Value: "PARTICIPANT_JOINED"}}), sid)
+		}
+		room := find[schema.RoomDocument](env, schema.CollectionRooms, "RM_1")
+		require.Equal(t, map[string]int32{"STANDARD": 1, "AGENT": 3}, room.Participants.ByKind)
+		require.True(t, room.Features.Agent)
+	})
+
+	t.Run("Internal room left out", func(t *testing.T) {
+		env := newEnv(t, client)
+		var ev events
+		created := ev.roomCreated("RM_i", "r", at("0s"))
+		created.Room.Metadata = `{"createdBy":"meet.chatStore","openvidu.internal":"meet"}`
+		agent := participantInfo("PA_c", "meet.chatStore", livekit.ParticipantInfo_AGENT, at("1s"))
+		agent.Permission.Hidden = true
+		agent.Attributes = nil
+		env.apply([]*livekit.AnalyticsEvent{
+			created, ev.joined("RM_i", agent, at("1s")), ev.active("RM_i", agent, at("2s")),
+		}, []*livekit.AnalyticsStat{stat("RM_i", "PA_c", "TR_x", livekit.StreamType_DOWNSTREAM, at("30s"), 4.5, 500)})
+		env.apply([]*livekit.AnalyticsEvent{
+			ev.left("RM_i", agent, at("1m"), livekit.DisconnectReason_CLIENT_INITIATED),
+			ev.roomEnded("RM_i", "r", at("0s"), at("1m"), livekit.RoomEndReason_ROOM_END_IDLE_TIMEOUT),
+		})
+
+		assertNotNamed(t, env, "RM_i")
+		assertNotNamed(t, env, "PA_c")
+		for _, collection := range rollupCollections {
+			require.Zero(t, count(env, collection, bson.D{}), collection)
+		}
+		require.Zero(t, env.p.takeHostedRooms())
+	})
+
+	t.Run("Rooms without the internal mark kept", func(t *testing.T) {
+		env := newEnv(t, client)
+		var ev events
+		metadata := []string{`{"openvidu.internal":""}`, `{"openvidu.internal":true}`, `["openvidu.internal"]`,
+			"openvidu.internal", ""}
+		var batch []*livekit.AnalyticsEvent
+		for i, value := range metadata {
+			created := ev.roomCreated(fmt.Sprintf("RM_%d", i), "r", at("0s"))
+			created.Room.Metadata = value
+			batch = append(batch, created)
+		}
+		env.apply(batch)
+
+		for i := range metadata {
+			sid := fmt.Sprintf("RM_%d", i)
+			find[schema.RoomDocument](env, schema.CollectionRooms, sid)
+			require.EqualValues(t, 1, count(env, schema.CollectionEvents,
+				bson.D{{Key: "roomSid", Value: sid}, {Key: "type", Value: "ROOM_CREATED"}}), sid)
+		}
+		for _, collection := range rollupCollections {
+			require.EqualValues(t, 1, count(env, collection, globalScope(bson.E{Key: "rooms.created", Value: 5})), collection)
+		}
 	})
 
 	t.Run("values starting with $ stored as they are", func(t *testing.T) {
@@ -976,6 +1114,23 @@ func TestWriter(t *testing.T) {
 	t.Run("Metadata disabled by default", func(t *testing.T) {
 		assertNoMetadata(t, joinWithAddress(t))
 	})
+}
+
+// assertNotNamed fails when any stored document, track_stats included, holds sid.
+func assertNotNamed(t *testing.T, env *testEnv, sid string) {
+	t.Helper()
+	for collection, documents := range snapshot(env, append(allCollections, schema.CollectionTrackStats)...) {
+		for _, document := range documents {
+			encoded, err := bson.MarshalExtJSON(document, false, false)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), sid, "%s names %s", collection, sid)
+		}
+	}
+}
+
+// globalScope filters the rollup documents of the global scope that match condition.
+func globalScope(condition bson.E) bson.D {
+	return bson.D{{Key: "_id", Value: bson.D{{Key: "$regex", Value: "^global:"}}}, condition}
 }
 
 // assertNoSecrets fails when any stored document holds a value marked SECRET by the builders.

@@ -681,7 +681,7 @@ func TestMigrationReplay(t *testing.T) {
 			}
 		}
 		live := &testEnv{t: t, db: env.db, settings: env.settings, p: &processor{store: store.New(env.db),
-			opts: projectionOptions(env.settings), cache: newRefCache()}}
+			opts: projectionOptions(env.settings), cache: newRefCache(), internal: newInternalFilter()}}
 		live.apply(liveEvents)
 		env.run()
 
