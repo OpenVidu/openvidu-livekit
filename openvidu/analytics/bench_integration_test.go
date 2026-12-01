@@ -69,7 +69,7 @@ func TestBatchPerformanceBudget(t *testing.T) {
 			})
 			require.NoError(t, err)
 			s := store.New(db)
-			p := &processor{store: s, opts: projectionOptions(settings), cache: newRefCache()}
+			p := &processor{store: s, opts: projectionOptions(settings), cache: newRefCache(), internal: newInternalFilter()}
 
 			var durations []time.Duration
 			var roundTrips []int

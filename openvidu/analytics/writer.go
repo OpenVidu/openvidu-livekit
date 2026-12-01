@@ -71,9 +71,10 @@ func newWriter(s batchStore, settings openviduconfig.AnalyticsSettings, node Nod
 		stopped:  make(chan struct{}),
 	}
 	w.processor = &processor{
-		store: s,
-		opts:  nodeProjectionOptions(settings, node),
-		cache: newRefCache(),
+		store:    s,
+		opts:     nodeProjectionOptions(settings, node),
+		cache:    newRefCache(),
+		internal: newInternalFilter(),
 		onWriteErrors: func(err *store.WriteError) {
 			m.writeErrors.WithLabelValues(err.Collection, "rejected").Add(float64(err.Count))
 			w.logs.warn("rejected:"+err.Collection, "analytics: writes rejected and dropped",

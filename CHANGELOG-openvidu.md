@@ -27,6 +27,7 @@ OpenVidu. The changes of the upstream project are listed in `CHANGELOG.md`.
 - **Client IP addresses are no longer stored by default**: `openvidu.analytics.anonymize_ip` defaults to `true`; set it to `false` to store them.
 - **Analytics data survives a graceful shutdown**: queued events and statistics are written, for at most 5 s, before the process exits.
 - **The analytics `events` collection of previous versions is renamed to `legacy_events`** at the first start; after the migration, which drops `active_entities` and `last_alive`, it and the legacy `stats` are kept for a rollback until their last document expires (`legacyRetainedUntil`) and then dropped, which frees their disk space.
+- **Internal services of OpenVidu products are left out of analytics**: a hidden `AGENT` participant with the attribute `openvidu.internal`, and a room created with that key in its metadata, are not written, nor is anything about them.
 
 ### Deprecated
 

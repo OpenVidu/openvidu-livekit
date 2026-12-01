@@ -204,7 +204,7 @@ func contractProcessor(t *testing.T, db *mongo.Database, detail string) *process
 		Now: func() time.Time { return sat("08:00:00") },
 	})
 	require.NoError(t, err)
-	return &processor{store: store.New(db), opts: projectionOptions(settings), cache: newRefCache(),
+	return &processor{store: store.New(db), opts: projectionOptions(settings), cache: newRefCache(), internal: newInternalFilter(),
 		onWriteErrors: func(err *store.WriteError) { t.Errorf("write rejected: %v", err) }}
 }
 

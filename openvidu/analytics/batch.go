@@ -17,6 +17,7 @@ package analytics
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/livekit/protocol/livekit"
@@ -66,6 +67,8 @@ type eventEntry struct {
 	// same ones; endedLoaded reports that they were computed.
 	ended       []projection.Increment
 	endedLoaded bool
+	// internal marks an event about an internal service, which no step writes.
+	internal bool
 }
 
 // statsEntry is one flush of stats (one Send call), the unit that the participant stats detail merges.
@@ -79,7 +82,7 @@ type statsEntry struct {
 }
 
 func (e *eventEntry) done() bool {
-	return e.entitiesDone && e.rawDone && e.rollups.covers(rollupCollections)
+	return e.internal || e.entitiesDone && e.rawDone && e.rollups.covers(rollupCollections)
 }
 
 func (e *statsEntry) done() bool {
@@ -109,6 +112,8 @@ type processor struct {
 	store batchStore
 	opts  projection.Options
 	cache *refCache
+	// internal leaves out the internal services of OpenVidu products.
+	internal *internalFilter
 	// onWriteErrors receives rejected writes (validation in error mode, oversized or unencodable documents); they are
 	// dropped.
 	onWriteErrors func(err *store.WriteError)
@@ -129,6 +134,7 @@ func (p *processor) takeHostedRooms() int32 {
 // apply applies one batch. It returns nil when every step succeeded or failed for good, and the transient error
 // otherwise; entries keep the steps already applied.
 func (p *processor) apply(ctx context.Context, events []*eventEntry, stats []*statsEntry) error {
+	events = p.leaveOutInternal(events, stats)
 	if err := p.prefetch(ctx, events); err != nil {
 		return err
 	}
@@ -160,6 +166,26 @@ func (p *processor) apply(ctx context.Context, events []*eventEntry, stats []*st
 		return err
 	}
 	return p.applyStats(ctx, stats)
+}
+
+// leaveOutInternal returns the event entries that are not about an internal service and removes the stats about one,
+// checking only entries not yet projected, in batch order.
+func (p *processor) leaveOutInternal(events []*eventEntry, stats []*statsEntry) []*eventEntry {
+	kept := make([]*eventEntry, 0, len(events))
+	for _, entry := range events {
+		if !entry.internal && !entry.projected {
+			entry.internal = p.internal.leavesOutEvent(entry.event)
+		}
+		if !entry.internal {
+			kept = append(kept, entry)
+		}
+	}
+	for _, entry := range stats {
+		if !entry.projected {
+			entry.stats = slices.DeleteFunc(slices.Clone(entry.stats), p.internal.leavesOutStat)
+		}
+	}
+	return kept
 }
 
 // prefetch loads, with one query per kind, the identities and track references the cache misses: subscribers and

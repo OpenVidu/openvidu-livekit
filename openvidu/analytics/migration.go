@@ -168,7 +168,7 @@ func newMigrator(db *mongo.Database, settings openviduconfig.AnalyticsSettings, 
 		locks: locks, metrics: m, log: defaultJobLog(),
 		now:     func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) },
 		backoff: migrationBackoff, lockRetry: migrationLockRetry}
-	mig.processor = &processor{store: store.New(db), opts: opts, cache: newRefCache(),
+	mig.processor = &processor{store: store.New(db), opts: opts, cache: newRefCache(), internal: newInternalFilter(),
 		onWriteErrors: func(err *store.WriteError) {
 			mig.log.warnw("analytics migration: writes rejected and dropped", err.Err,
 				"collection", err.Collection, "count", err.Count)
