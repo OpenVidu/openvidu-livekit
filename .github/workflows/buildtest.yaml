@@ -21,11 +21,11 @@ on:
   workflow_dispatch:
   push:
     # BEGIN OPENVIDU BLOCK
-    branches: [openvidu/main]
+    branches: [openvidu/main, "release/**"]
     # END OPENVIDU BLOCK
   pull_request:
     # BEGIN OPENVIDU BLOCK
-    branches: [openvidu/main]
+    branches: [openvidu/main, "release/**"]
     # END OPENVIDU BLOCK
 
 jobs:
