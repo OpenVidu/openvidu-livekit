@@ -2489,6 +2489,12 @@ func (t *PCTransport) handleLocalICECandidate(e event) error {
 				filtered = true
 			}
 		}
+		// BEGIN OPENVIDU BLOCK
+		if !filtered && !t.params.Config.announcesAddress(c.Address) {
+			t.params.Logger.Debugw("filtering out local candidate, not a private address of the node", "candidate", c.String())
+			filtered = true
+		}
+		// END OPENVIDU BLOCK
 		t.connectionDetails.AddLocalCandidate(c, filtered, true)
 	}
 
@@ -2522,6 +2528,13 @@ func (t *PCTransport) handleRemoteICECandidate(e event) error {
 		t.params.Logger.Debugw("ignoring mDNS candidate", "candidate", c.Candidate)
 		filtered = true
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	if !filtered && t.params.Config.PrivateCandidatesOnly && isPublicCandidate(*c) {
+		t.params.Logger.Debugw("ignoring public candidate", "candidate", c.Candidate)
+		filtered = true
+	}
+	// END OPENVIDU BLOCK
 
 	t.connectionDetails.AddRemoteCandidate(*c, filtered, true, false)
 	if filtered {
@@ -2591,6 +2604,13 @@ func (t *PCTransport) filterCandidatesParsed(
 					(preferTCP && !c.NetworkType().IsTCP()) ||
 						(t.params.ExcludeIPv6LocalCandidates && isLocal && c.NetworkType().IsIPv6()) ||
 						(!t.params.Config.UseMDNS && types.IsICECandidateMDNS(c))
+				// BEGIN OPENVIDU BLOCK
+				if isLocal {
+					excluded = excluded || !t.params.Config.announcesAddress(c.Address())
+				} else {
+					excluded = excluded || (t.params.Config.PrivateCandidatesOnly && isPublicICECandidate(c))
+				}
+				// END OPENVIDU BLOCK
 				if !excluded {
 					filteredAttrs = append(filteredAttrs, a)
 				}

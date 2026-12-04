@@ -46,6 +46,11 @@ type WebRTCConfig struct {
 	// (transport.go) can decide whether to keep the internal IP exposed even for clients that
 	// do not support prflx-over-relay (e.g. Firefox).
 	AdvertiseInternalIP bool
+	// PrivateCandidatesOnly keeps the transports in the private network of the node: they
+	// announce only the candidates with one of privateIPs and ignore the remote candidates with
+	// a public address. Both fields are set by UsePrivateCandidatesOnly.
+	PrivateCandidatesOnly bool
+	privateIPs            hostIPs
 	// END OPENVIDU BLOCK
 }
 

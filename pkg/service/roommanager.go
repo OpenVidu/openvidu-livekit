@@ -103,6 +103,13 @@ type RoomManager struct {
 
 	forwardStats *sfu.ForwardStats
 
+	// BEGIN OPENVIDU BLOCK
+	// IPs of this node in its private network, the only ICE candidates of the Egress participants
+	// that connect from inside it. Empty when openvidu.egress_public_candidates is set or the node
+	// has no private IP.
+	egressPrivateIPs []string
+	// END OPENVIDU BLOCK
+
 	subscribePacer *rtc.SubscribePacer
 
 	rpc.UnimplementedParticipantServer
@@ -174,6 +181,16 @@ func NewLocalRoomManager(
 	// Note: when the node IS publicly reachable and advertise_internal_ip is enabled,
 	// rtcconfig.NewWebRTCConfig already advertises both the external and the internal IPs
 	// as host candidates (append mode), so no extra handling is needed here.
+
+	var egressPrivateIPs []string
+	if !conf.OpenVidu.EgressPublicCandidates {
+		egressPrivateIPs = rtc.PrivateHostIPs(rtcConf.NAT1To1IPs, conf.OpenVidu.NodePrivateIP())
+		if len(egressPrivateIPs) == 0 {
+			logger.Infow("this node has no address in a private network, Egress participants get the same ICE candidates as any other participant")
+		} else {
+			logger.Infow("Egress participants get only private ICE candidates, unless they connect through a public address", "privateIPs", egressPrivateIPs)
+		}
+	}
 	// END OPENVIDU BLOCK
 
 	r := &RoomManager{
@@ -193,6 +210,9 @@ func NewLocalRoomManager(
 		bus:               bus,
 		forwardStats:      forwardStats,
 		subscribePacer:    rtc.NewSubscribePacer(conf.Limit.SubscribePaceShadowRates),
+		// BEGIN OPENVIDU BLOCK
+		egressPrivateIPs: egressPrivateIPs,
+		// END OPENVIDU BLOCK
 
 		rooms: make(map[livekit.RoomName]*rtc.Room),
 
@@ -521,6 +541,20 @@ func (r *RoomManager) StartSession(
 		rtcConf.SettingEngine.SetLite(false)
 	}
 	rtcConf.UpdatePublisherConfig(pi.UseSinglePeerConnection)
+
+	// BEGIN OPENVIDU BLOCK
+	if pi.Grants != nil && r.usesPrivateCandidatesOnly(pi.Grants.GetParticipantKind(), pi.Client) {
+		if err := rtcConf.UsePrivateCandidatesOnly(r.egressPrivateIPs); err != nil {
+			pLogger.Warnw("could not restrict the ICE candidates of Egress to the private network, it gets the same as any other participant", err)
+		} else {
+			pLogger.Infow("Egress connects through the private network, it gets only private ICE candidates",
+				"host", rtc.SignalHost(pi.Client), "address", pi.Client.GetAddress(), "privateIPs", r.egressPrivateIPs)
+		}
+	} else if pi.Grants != nil && pi.Grants.GetParticipantKind() == livekit.ParticipantInfo_EGRESS && len(r.egressPrivateIPs) > 0 {
+		pLogger.Infow("Egress connects through a public address, it gets the same ICE candidates as any other participant",
+			"host", rtc.SignalHost(pi.Client), "address", pi.Client.GetAddress())
+	}
+	// END OPENVIDU BLOCK
 
 	// default allow forceTCP
 	allowFallback := true
@@ -1132,6 +1166,14 @@ func (r *RoomManager) DeleteDispatch(ctx context.Context, req *livekit.DeleteAge
 }
 
 func (r *RoomManager) iceServersForParticipant(apiKey string, participant types.LocalParticipant, tlsOnly bool) []*livekit.ICEServer {
+	// BEGIN OPENVIDU BLOCK
+	// A STUN or TURN server would give a participant restricted to the private network a
+	// candidate out of it. The restriction is decided once, when its session starts.
+	if restricted, ok := participant.(interface{ UsesPrivateCandidatesOnly() bool }); ok && restricted.UsesPrivateCandidatesOnly() {
+		return nil
+	}
+	// END OPENVIDU BLOCK
+
 	var iceServers []*livekit.ICEServer
 	rtcConf := r.config.RTC
 
@@ -1227,6 +1269,19 @@ func (r *RoomManager) iceServersForParticipant(apiKey string, participant types.
 	}
 	return iceServers
 }
+
+// BEGIN OPENVIDU BLOCK
+
+// usesPrivateCandidatesOnly reports whether the media of a participant has to stay in the private
+// network of the node: an Egress that reaches the signalling endpoint through that network. One
+// whose connection goes to a public host, or comes from a public address, may be out of it and
+// needs the public candidates.
+func (r *RoomManager) usesPrivateCandidatesOnly(kind livekit.ParticipantInfo_Kind, client *livekit.ClientInfo) bool {
+	return kind == livekit.ParticipantInfo_EGRESS && len(r.egressPrivateIPs) > 0 &&
+		rtc.IsInternalAddress(client.GetAddress()) && !rtc.IsPublicHost(rtc.SignalHost(client))
+}
+
+// END OPENVIDU BLOCK
 
 func (r *RoomManager) refreshToken(participant types.LocalParticipant) error {
 	key, secret, err := r.getFirstKeyPair()

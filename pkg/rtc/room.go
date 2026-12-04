@@ -1472,6 +1472,16 @@ func (r *Room) RemoveParticipant(
 			"clientInfo", logger.Proto(sutils.ClientInfoWithoutAddress(p.GetClientInfo())),
 		)
 		p.GetLogger().Infow("removing participant without connection", fields...)
+
+		// BEGIN OPENVIDU BLOCK
+		if restricted, ok := p.(interface{ UsesPrivateCandidatesOnly() bool }); ok && restricted.UsesPrivateCandidatesOnly() {
+			p.GetLogger().Warnw(
+				"Egress left without connecting its media. It gets only the private ICE candidates of this node: the node it runs in must reach the media ports of this one at its private address, or openvidu.egress_public_candidates must be true",
+				nil,
+				"reason", reason.String(),
+			)
+		}
+		// END OPENVIDU BLOCK
 	}
 
 	// send broadcast only if it's not already closed

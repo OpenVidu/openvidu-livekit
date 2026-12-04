@@ -294,6 +294,14 @@ func (s *RTCService) validateInternal(
 		pi.ID = livekit.ParticipantID(joinRequest.ParticipantSid)
 	}
 
+	// BEGIN OPENVIDU BLOCK
+	// The host Egress connects to tells whether it reaches this deployment through its private
+	// network or through the Internet, which decides the ICE candidates it gets
+	if pi.Grants != nil && pi.Grants.GetParticipantKind() == livekit.ParticipantInfo_EGRESS {
+		rtc.SetSignalHost(pi.Client, rtc.RequestHost(r))
+	}
+	// END OPENVIDU BLOCK
+
 	return res.roomName, pi, code, err
 }
 

@@ -25,6 +25,18 @@ type OpenViduConfig struct {
 	UseGlobalCpuMonitoring bool            `yaml:"use_global_cpu_monitoring,omitempty"`
 	// How often each node removes dead nodes and reconciles the entities they left behind
 	CleanupInterval time.Duration `yaml:"cleanup_interval,omitempty"`
+	// Egress participants that connect to a private address (the ws_url of Egress) get only the
+	// private IPs of the node as ICE candidates and no STUN or TURN server, so the media they
+	// record stays in the private network of the deployment. One that connects to a public
+	// address is treated as any other participant. Set to true to treat every Egress participant
+	// that way.
+	EgressPublicCandidates bool `yaml:"egress_public_candidates,omitempty"`
+}
+
+// NodePrivateIP is the address the other nodes of the cluster reach this node at. OpenVidu
+// Community runs in a single node, which has none.
+func (c OpenViduConfig) NodePrivateIP() string {
+	return ""
 }
 
 func (c OpenViduConfig) GetCleanupInterval() time.Duration {
