@@ -8,6 +8,15 @@ OpenVidu. The changes of the upstream project are listed in `CHANGELOG.md`.
 ### Added
 
 - **Egress media stays in the private network**: participants of kind `EGRESS` get only the private IP of the node as ICE candidate and no STUN or TURN server, and their candidates with a public address are ignored, so the media Egress records no longer leaves through the public IP of the node to come back (in a cloud, through the Internet gateway, billed as data transfer). The private IP is the local side of the `rtc.use_external_ip` mapping; a node without that mapping keeps the previous behaviour. An Egress whose `ws_url` is a public IP, or a name that resolves to one, is taken to run outside the private network and keeps the candidates of any other participant. `openvidu.egress_public_candidates: true` gives those candidates to every Egress.
+
+### Changed
+
+- **Internal services of OpenVidu products are left out of analytics**: a hidden `AGENT` participant with the attribute `openvidu.internal`, and a room created with that key in its metadata, are not written, nor is anything about them.
+
+## [3.10.0]
+
+### Added
+
 - **New analytics data model**: each node writes rooms, participants, tracks, subscriptions, egress, ingress, raw events, statistics and 5-minute, hourly and daily rollups to MongoDB in idempotent batches every `openvidu.analytics.interval`, with a retention per data class and a node heartbeat that also records a graceful stop. Collections, validators and indexes are created or updated at startup. Participant counts, minutes, unique identities and client breakdowns count standard participants only; egress, ingress, agent and SIP sessions are counted apart, by kind, and egress and ingress in the global rollups only. Credentials (TURN passwords, storage keys, stream keys, tokens in URLs) are never stored, and room and participant metadata only with `store_metadata`. A room records its topology, from the most participants and the most media senders connected at once, and whether it was recorded; both are counted in the hourly and daily rollups when it ends. New `openvidu.analytics` options: `retention` (per data class: `events`, `stats`, `tracks`, `entities`, `rollups_5min`, `rollups_hourly` and the optional `rollups_daily`), `stats_detail`, `anonymize_ip`, `store_metadata`, `events.store_types`, `queue` and `validation_action`; new metrics `openvidu_analytics_*`.
 - **Analytics durations accept days**: `7d`, `400d` or `1d12h` besides Go durations, and the effective configuration is logged in that syntax. The server refuses to start on a retention above the MongoDB TTL limit (2^31−1 seconds), an entity retention under 2 days or a daily rollup retention shorter than the hourly one, naming the key.
 - **Dropped analytics entries are logged**: a full queue logs a warning with the number of entries it dropped, at most once per queue and `openvidu.analytics.interval`.
@@ -28,7 +37,6 @@ OpenVidu. The changes of the upstream project are listed in `CHANGELOG.md`.
 - **Client IP addresses are no longer stored by default**: `openvidu.analytics.anonymize_ip` defaults to `true`; set it to `false` to store them.
 - **Analytics data survives a graceful shutdown**: queued events and statistics are written, for at most 5 s, before the process exits.
 - **The analytics `events` collection of previous versions is renamed to `legacy_events`** at the first start; after the migration, which drops `active_entities` and `last_alive`, it and the legacy `stats` are kept for a rollback until their last document expires (`legacyRetainedUntil`) and then dropped, which frees their disk space.
-- **Internal services of OpenVidu products are left out of analytics**: a hidden `AGENT` participant with the attribute `openvidu.internal`, and a room created with that key in its metadata, are not written, nor is anything about them.
 
 ### Deprecated
 
