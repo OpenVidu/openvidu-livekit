@@ -293,6 +293,9 @@ type DownTrack struct {
 	dependencyDescriptorExtID int
 	playoutDelayExtID         int
 	absCaptureTimeExtID       int
+	// BEGIN OPENVIDU BLOCK
+	midExt atomic.Pointer[midExtension]
+	// END OPENVIDU BLOCK
 	transceiver               atomic.Pointer[webrtc.RTPTransceiver]
 	writeStream               webrtc.TrackLocalWriter
 	rtcpReader                *buffer.RTCPReader
@@ -896,6 +899,10 @@ func (d *DownTrack) setRTPHeaderExtensions() {
 				d.params.Logger.Infow("absCaptureTimeExtID mismatch", "current", d.absCaptureTimeExtID, "negotiated", ext.ID)
 			}
 			d.absCaptureTimeExtID = ext.ID
+		// BEGIN OPENVIDU BLOCK
+		case sdp.SDESMidURI:
+			d.setMidExtension(tr, ext.ID)
+		// END OPENVIDU BLOCK
 		}
 	}
 	d.params.Logger.Debugw(
@@ -2644,6 +2651,9 @@ func (d *DownTrack) addDummyExtensions(hdr *rtp.Header) {
 	if d.transportWideExtID != 0 {
 		hdr.SetExtension(uint8(d.transportWideExtID), dummyTransportCCExt)
 	}
+	// BEGIN OPENVIDU BLOCK
+	d.addMidExtension(hdr)
+	// END OPENVIDU BLOCK
 }
 
 func (d *DownTrack) getTranslatedPayloadType(srcPT uint8) uint8 {
