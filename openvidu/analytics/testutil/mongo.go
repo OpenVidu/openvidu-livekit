@@ -42,7 +42,8 @@ const mongodPath = "/opt/bitnami/mongodb/bin/mongod"
 const mongoshPath = "/opt/bitnami/mongodb/bin/mongosh"
 
 // StartMongo starts a single-node MongoDB replica set and returns a connected client, terminated when the test ends.
-// With ANALYTICS_TEST_MONGO_URI set it connects to that server instead.
+// With ANALYTICS_TEST_MONGO_URI set it connects to that server instead, which needs the TTL monitor disabled
+// (--setParameter ttlMonitorEnabled=false) as the container has it.
 func StartMongo(t *testing.T) *mongo.Client {
 	t.Helper()
 	client, _ := StartMongoWithURI(t)
@@ -72,8 +73,11 @@ func StartMongoWithURI(t *testing.T) (*mongo.Client, string) {
 	ctr, err := testcontainers.Run(ctx, image,
 		testcontainers.WithEntrypoint(mongodPath),
 		// Test commands enable the failpoints that simulate a server failing in the middle of a command.
+		// The TTL monitor is off: the documents written from recorded fixtures keep the dates of the recording, so
+		// they are past their retention, and a TTL pass in the middle of a test deleted some of them.
 		testcontainers.WithCmd("--replSet", "rs0", "--bind_ip_all", "--port", "27017", "--dbpath", "/tmp",
-			"--wiredTigerCacheSizeGB", "0.25", "--setParameter", "enableTestCommands=1"),
+			"--wiredTigerCacheSizeGB", "0.25", "--setParameter", "enableTestCommands=1",
+			"--setParameter", "ttlMonitorEnabled=false"),
 		testcontainers.WithExposedPorts("27017/tcp"),
 		testcontainers.WithHostConfigModifier(func(hostConfig *container.HostConfig) {
 			hostConfig.Memory = 1024 * 1024 * 1024
