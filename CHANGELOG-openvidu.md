@@ -11,11 +11,12 @@ OpenVidu. The changes of the upstream project are listed in `CHANGELOG.md`.
 
 ### Changed
 
+- **Forwarded packets carry the MID header extension in single peer connection mode**: the packets the server forwards to a participant that joined with a single peer connection now carry the MID header extension (`sdes:mid`, RFC 8843), as browsers do, so the receiver knows the m-section of each packet before the answer that signals its SSRC is applied. Participants with two peer connections are not affected.
 - **Internal services of OpenVidu products are left out of analytics**: a hidden `AGENT` participant with the attribute `openvidu.internal`, and a room created with that key in its metadata, are not written, nor is anything about them.
 
 ### Fixed
 
-- **Firefox decodes every subscription in single peer connection mode**: the packets the server forwards to a participant that joined with a single peer connection now carry the MID header extension (`sdes:mid`), as browsers do, so the receiver knows the m-section of each packet before the answer that signals its SSRC is applied. Without it, Firefox could hand the first packets of a new subscription to the receiver of another m-section, and the video of that subscription never played. Participants with two peer connections are not affected.
+- **Every subscription plays in single peer connection mode**: when a client's offer was on its way, the server asked it again for the media sections it had already asked for, and the client added them twice. The server answered such a spare section `sendonly` with no track, and did the same with every section it had nothing to send on yet, such as the ones livekit-client offers before any subscription. The next subscription of that kind went onto one of those sections, and some clients never played it: the React Native SDK, and other clients built on libwebrtc 150.7871.04 or older, got no track for it, and Firefox, on Android too, let the receiver of that section take the packets of another subscription, whose video then never played. The server now asks once for each section, asks again only when two offers come without it, and answers `inactive` the sections it has nothing to send on. Participants with two peer connections are not affected.
 
 ## [3.10.0]
 
