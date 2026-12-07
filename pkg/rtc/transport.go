@@ -288,6 +288,10 @@ type PCTransport struct {
 	numRequestSentAudios uint32
 	numOutstandingVideos uint32
 	numRequestSentVideos uint32
+	// BEGIN OPENVIDU BLOCK
+	// offers answered since the last media sections request (openvidu_media_sections.go)
+	openviduOffersSinceRequest int
+	// END OPENVIDU BLOCK
 
 	// the following should be accessed only in event processing go routine
 	cacheLocalCandidates      bool
@@ -2681,13 +2685,9 @@ func (t *PCTransport) adjustNumOutstandingMedia(transceiver *webrtc.RTPTransceiv
 func (t *PCTransport) sendUnmatchedMediaRequirement(force bool) error {
 	// if there are unmatched media sections, notify remote peer to generate offer with
 	// enough media section in subsequent offers
-	t.lock.Lock()
-	numAudios := t.numOutstandingAudios - t.numRequestSentAudios
-	t.numRequestSentAudios += numAudios
-
-	numVideos := t.numOutstandingVideos - t.numRequestSentVideos
-	t.numRequestSentVideos += numVideos
-	t.lock.Unlock()
+	// BEGIN OPENVIDU BLOCK
+	numAudios, numVideos := t.openviduUnrequestedMediaSections()
+	// END OPENVIDU BLOCK
 
 	if force || (numAudios+numVideos) != 0 {
 		if err := t.params.Handler.OnUnmatchedMedia(numAudios, numVideos); err != nil {
@@ -2860,6 +2860,11 @@ func (t *PCTransport) setRemoteDescription(sd webrtc.SessionDescription, parsed 
 		t.params.Logger.Debugw("remote description (filtered)", "type", sd.Type, "sdp", sd.SDP)
 	}
 
+	// BEGIN OPENVIDU BLOCK
+	if sd.Type == webrtc.SDPTypeOffer {
+		t.openviduTakeMediaSectionsFromOffer(parsed)
+	}
+	// END OPENVIDU BLOCK
 	if err := t.pc.SetRemoteDescription(sd); err != nil {
 		if errors.Is(err, webrtc.ErrConnectionClosed) {
 			t.params.Logger.Warnw("trying to set remote description on closed peer connection", nil)
@@ -2901,7 +2906,10 @@ func (t *PCTransport) createAndSendAnswer() error {
 	numOutstandingAudios, numOutstandingVideos := t.getNumUnmatchedTransceivers()
 	t.lock.Lock()
 	t.numOutstandingAudios, t.numOutstandingVideos = numOutstandingAudios, numOutstandingVideos
-	t.numRequestSentAudios, t.numRequestSentVideos = 0, 0
+	// BEGIN OPENVIDU BLOCK
+	// the requests that no offer has brought yet stay counted (openvidu_media_sections.go)
+	// t.numRequestSentAudios, t.numRequestSentVideos = 0, 0
+	// END OPENVIDU BLOCK
 	t.lock.Unlock()
 
 	t.restrictReceiverCodecsToPublishList()
@@ -2937,6 +2945,9 @@ func (t *PCTransport) createAndSendAnswer() error {
 	if t.isCandidateFilterActive(preferTCP) {
 		t.params.Logger.Debugw("local answer (filtered)", "sdp", answer.SDP)
 	}
+	// BEGIN OPENVIDU BLOCK
+	answer = t.openviduAnswerUnusedSectionsInactive(answer)
+	// END OPENVIDU BLOCK
 
 	localAnswerId := t.localAnswerId.Load()
 	if localAnswerId != 0 && localAnswerId >= t.remoteOfferId.Load() {
