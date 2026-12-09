@@ -80,10 +80,12 @@ jobs:
 
       # BEGIN OPENVIDU BLOCK
       # Analytics writer against MongoDB containers started by Testcontainers.
+      # With -race the analytics package can run past the 10 minute default of go test on the
+      # slower runners, which then panics in whatever test is running: hence -timeout.
       - name: Analytics integration tests
         run: |
           set -euo pipefail
-          go test -race -tags integration -json -v ./openvidu/analytics/... 2>&1 | tee /tmp/gotest-integration.log | go tool gotestfmt
+          go test -race -tags integration -timeout 30m -json -v ./openvidu/analytics/... 2>&1 | tee /tmp/gotest-integration.log | go tool gotestfmt
       # END OPENVIDU BLOCK
 
       # gotestfmt folds every test into a collapsed group, which hides a failure in a long log.
