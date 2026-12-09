@@ -1802,6 +1802,9 @@ func (t *PCTransport) GetAnswer() (webrtc.SessionDescription, uint32, error) {
 	if t.isCandidateFilterActive(preferTCP) {
 		t.params.Logger.Debugw("local answer (filtered)", "sdp", filteredAnswer.SDP)
 	}
+	// BEGIN OPENVIDU BLOCK
+	filteredAnswer = openviduCandidatesByPriority(filteredAnswer, t.params.Logger)
+	// END OPENVIDU BLOCK
 
 	answerId := t.remoteOfferId.Load()
 	t.localAnswerId.Store(answerId)
@@ -2001,6 +2004,9 @@ func (t *PCTransport) HandleICERestartSDPFragment(sdpFragment string) (string, e
 	if t.isCandidateFilterActive(preferTCP) {
 		t.params.Logger.Debugw("local answer (filtered)", "sdp", filteredAnswer.SDP)
 	}
+	// BEGIN OPENVIDU BLOCK
+	filteredAnswer = openviduCandidatesByPriority(filteredAnswer, t.params.Logger)
+	// END OPENVIDU BLOCK
 
 	// add local candidates to ICE connection details
 	parsedFilteredAnswer, err := filteredAnswer.Unmarshal()
