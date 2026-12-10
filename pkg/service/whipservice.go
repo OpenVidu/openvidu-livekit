@@ -131,15 +131,19 @@ func (s *WHIPService) validateCreate(w http.ResponseWriter, r *http.Request) (*c
 	if roomName == "" {
 		return nil, http.StatusUnauthorized, errors.New("room name cannot be empty")
 	}
-	if !s.config.Limit.CheckRoomNameLength(string(roomName)) {
-		return nil, http.StatusBadRequest, fmt.Errorf("%w: max length %d", ErrRoomNameExceedsLimits, s.config.Limit.MaxRoomNameLength)
-	}
-
 	if claims.Identity == "" {
 		return nil, http.StatusBadRequest, ErrIdentityEmpty
 	}
-	if !s.config.Limit.CheckParticipantIdentityLength(claims.Identity) {
-		return nil, http.StatusBadRequest, fmt.Errorf("%w: max length %d", ErrParticipantIdentityExceedsLimits, s.config.Limit.MaxParticipantIdentityLength)
+
+	if err := CheckConnectLimits(sutils.GetLogger(r.Context()), s.config.Limit, claims.Identity, roomName, claims); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+
+	if err := s.roomAllocator.ValidateCreateRoom(r.Context(), roomName); err != nil {
+		if errors.Is(err, ErrRoomNotFound) {
+			return nil, http.StatusNotFound, err
+		}
+		return nil, http.StatusInternalServerError, err
 	}
 
 	var clientInfo struct {
@@ -342,6 +346,9 @@ func (s *WHIPService) iceTrickle(
 			case psrpc.NotFound:
 				s.handleError("Patch", w, r, http.StatusNotFound, errors.New(pe.Error()))
 
+			case psrpc.FailedPrecondition:
+				s.handleError("Patch", w, r, http.StatusPreconditionFailed, errors.New(pe.Error()))
+
 			case psrpc.InvalidArgument:
 				switch pe.Error() {
 				case rtc.ErrInvalidSDPFragment.Error(), rtc.ErrMidMismatch.Error(), rtc.ErrICECredentialMismatch.Error():
@@ -353,7 +360,7 @@ func (s *WHIPService) iceTrickle(
 				s.handleError("Patch", w, r, http.StatusInternalServerError, errors.New(pe.Error()))
 			}
 		} else {
-			s.handleError("Patch", w, r, http.StatusInternalServerError, nil)
+			s.handleError("Patch", w, r, http.StatusInternalServerError, err)
 		}
 		return
 	}
@@ -405,7 +412,7 @@ func (s *WHIPService) iceRestart(
 				s.handleError("Patch", w, r, http.StatusInternalServerError, errors.New(pe.Error()))
 			}
 		} else {
-			s.handleError("Patch", w, r, http.StatusInternalServerError, nil)
+			s.handleError("Patch", w, r, http.StatusInternalServerError, err)
 		}
 		return
 	}

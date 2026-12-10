@@ -21,8 +21,10 @@ import (
 const DefaultCleanupInterval = 3 * time.Minute
 
 type OpenViduConfig struct {
-	Analytics              AnalyticsConfig `yaml:"analytics,omitempty"`
-	UseGlobalCpuMonitoring bool            `yaml:"use_global_cpu_monitoring,omitempty"`
+	Analytics AnalyticsConfig `yaml:"analytics,omitempty"`
+	// Alias of LiveKit's node_stats.host_cpu, which config.NewConfig turns on when this is true: node selection then
+	// sees the CPU load of the whole host instead of the server container's own.
+	UseGlobalCpuMonitoring bool `yaml:"use_global_cpu_monitoring,omitempty"`
 	// How often each node removes dead nodes and reconciles the entities they left behind
 	CleanupInterval time.Duration `yaml:"cleanup_interval,omitempty"`
 	// Egress participants that connect to a private address (the ws_url of Egress) get only the

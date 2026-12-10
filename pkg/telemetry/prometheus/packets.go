@@ -51,30 +51,40 @@ var (
 	participantRTCCanceled     atomic.Uint64
 	participantRTCActive       atomic.Uint64
 	forwardLatency             atomic.Uint32
+	forwardProcessingPerWrite  atomic.Uint32
 
-	promPacketLabels          = []string{"direction", "transmission", "country"}
-	promPacketTotal           *prometheus.CounterVec
-	promPacketBytes           *prometheus.CounterVec
-	promFECLabels             = []string{"direction", "type"}
-	promFECPacketTotal        *prometheus.CounterVec
-	promFECPacketBytes        *prometheus.CounterVec
-	promRTCPLabels            = []string{"direction", "country"}
-	promStreamLabels          = []string{"direction", "source", "type", "country"}
-	promNackTotal             *prometheus.CounterVec
-	promRTXCappedTotal        *prometheus.CounterVec
-	promKeyFrameTotal         *prometheus.CounterVec
-	promPliTotal              *prometheus.CounterVec
-	promFirTotal              *prometheus.CounterVec
-	promPacketLossTotal       *prometheus.CounterVec
-	promPacketLoss            *prometheus.HistogramVec
-	promPacketOutOfOrderTotal *prometheus.CounterVec
-	promPacketOutOfOrder      *prometheus.HistogramVec
-	promJitter                *prometheus.HistogramVec
-	promRTT                   *prometheus.HistogramVec
-	promParticipantJoin       *prometheus.CounterVec
-	promConnections           *prometheus.GaugeVec
-	promForwardLatency        prometheus.Gauge
-	promForwardLatencyHist    prometheus.Histogram
+	promPacketLabels   = []string{"direction", "transmission", "country"}
+	promPacketTotal    *prometheus.CounterVec
+	promPacketBytes    *prometheus.CounterVec
+	promFECLabels      = []string{"direction", "type"}
+	promFECPacketTotal *prometheus.CounterVec
+	promFECPacketBytes *prometheus.CounterVec
+	// FEC counters with fixed labels, resolved once; downstream is on the pacer path
+	promFECUpstreamReceived           prometheus.Counter
+	promFECUpstreamRecovered          prometheus.Counter
+	promFECUpstreamDiscarded          prometheus.Counter
+	promFECUpstreamBytesReceived      prometheus.Counter
+	promFECDownstreamSent             prometheus.Counter
+	promFECDownstreamBytesSent        prometheus.Counter
+	promRTCPLabels                    = []string{"direction", "country"}
+	promStreamLabels                  = []string{"direction", "source", "type", "country"}
+	promNackTotal                     *prometheus.CounterVec
+	promRTXCappedTotal                *prometheus.CounterVec
+	promKeyFrameTotal                 *prometheus.CounterVec
+	promPliTotal                      *prometheus.CounterVec
+	promFirTotal                      *prometheus.CounterVec
+	promPacketLossTotal               *prometheus.CounterVec
+	promPacketLoss                    *prometheus.HistogramVec
+	promPacketOutOfOrderTotal         *prometheus.CounterVec
+	promPacketOutOfOrder              *prometheus.HistogramVec
+	promJitter                        *prometheus.HistogramVec
+	promRTT                           *prometheus.HistogramVec
+	promParticipantJoin               *prometheus.CounterVec
+	promConnections                   *prometheus.GaugeVec
+	promForwardLatency                prometheus.Gauge
+	promForwardProcessingPerWrite     prometheus.Gauge
+	promForwardProcessingPerWriteHist prometheus.Histogram
+	promForwardLatencyHist            prometheus.Histogram
 )
 
 func initPacketStats(nodeID string, nodeType livekit.NodeType) {
@@ -102,6 +112,12 @@ func initPacketStats(nodeID string, nodeType livekit.NodeType) {
 		Name:        "bytes",
 		ConstLabels: prometheus.Labels{"node_id": nodeID, "node_type": nodeType.String()},
 	}, promFECLabels)
+	promFECUpstreamReceived = promFECPacketTotal.WithLabelValues(string(Incoming), "received")
+	promFECUpstreamRecovered = promFECPacketTotal.WithLabelValues(string(Incoming), "recovered")
+	promFECUpstreamDiscarded = promFECPacketTotal.WithLabelValues(string(Incoming), "discarded")
+	promFECUpstreamBytesReceived = promFECPacketBytes.WithLabelValues(string(Incoming), "received")
+	promFECDownstreamSent = promFECPacketTotal.WithLabelValues(string(Outgoing), "sent")
+	promFECDownstreamBytesSent = promFECPacketBytes.WithLabelValues(string(Outgoing), "sent")
 	promNackTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace:   livekitNamespace,
 		Subsystem:   "nack",
@@ -193,6 +209,25 @@ func initPacketStats(nodeID string, nodeType livekit.NodeType) {
 		Name:        "latency",
 		ConstLabels: prometheus.Labels{"node_id": nodeID, "node_type": nodeType.String()},
 	})
+	promForwardProcessingPerWrite = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace:   livekitNamespace,
+		Subsystem:   "forward",
+		Name:        "processing_per_write",
+		Help:        "Mean forwarding work per write to a subscriber, in ns: (end of fan-out - dequeue) / writes.",
+		ConstLabels: prometheus.Labels{"node_id": nodeID, "node_type": nodeType.String()},
+	})
+	promForwardProcessingPerWriteHist = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace:   livekitNamespace,
+		Subsystem:   "forward_processing_per_write",
+		Name:        "ns",
+		Help:        "Forwarding work per write to a subscriber of each forwarded packet, in ns: (end of fan-out - dequeue) / writes.",
+		ConstLabels: prometheus.Labels{"node_id": nodeID, "node_type": nodeType.String()},
+		// fine below 20us, where this sits, so quantiles resolve to about a microsecond
+		Buckets: []float64{
+			500, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000,
+			12000, 15000, 20000, 30000, 50000, 100000, 250000, 1000000,
+		},
+	})
 	promForwardLatencyHist = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Namespace:   livekitNamespace,
 		Subsystem:   "forward_latency",
@@ -231,6 +266,8 @@ func initPacketStats(nodeID string, nodeType livekit.NodeType) {
 	prometheus.MustRegister(promParticipantJoin)
 	prometheus.MustRegister(promConnections)
 	prometheus.MustRegister(promForwardLatency)
+	prometheus.MustRegister(promForwardProcessingPerWrite)
+	prometheus.MustRegister(promForwardProcessingPerWriteHist)
 	prometheus.MustRegister(promForwardLatencyHist)
 }
 
@@ -239,17 +276,28 @@ func initPacketStats(nodeID string, nodeType livekit.NodeType) {
 // FEC packets that could not be used.
 func RecordFECUpstream(received int, recovered int, discarded int, bytesReceived uint64) {
 	if received > 0 {
-		promFECPacketTotal.WithLabelValues(string(Incoming), "received").Add(float64(received))
+		promFECUpstreamReceived.Add(float64(received))
 	}
 	if recovered > 0 {
-		promFECPacketTotal.WithLabelValues(string(Incoming), "recovered").Add(float64(recovered))
+		promFECUpstreamRecovered.Add(float64(recovered))
 	}
 	if discarded > 0 {
-		promFECPacketTotal.WithLabelValues(string(Incoming), "discarded").Add(float64(discarded))
+		promFECUpstreamDiscarded.Add(float64(discarded))
 	}
 	if bytesReceived > 0 {
-		promFECPacketBytes.WithLabelValues(string(Incoming), "received").Add(float64(bytesReceived))
+		promFECUpstreamBytesReceived.Add(float64(bytesReceived))
 	}
+}
+
+// RecordFECDownstream tracks successfully sent repair packets and RTP payload bytes.
+func RecordFECDownstream(packets int, bytes int) {
+	promFECDownstreamSent.Add(float64(packets))
+	promFECDownstreamBytesSent.Add(float64(bytes))
+	// Node traffic counts repairs sent, like retransmissions and padding.
+	// Repairs received are not added to node ingress: media they recover is
+	// already counted as received, and it stands in for the repairs.
+	packetsOut.Add(uint64(packets))
+	bytesOut.Add(uint64(bytes))
 }
 
 func IncrementPackets(country string, direction Direction, count uint64, retransmit bool) {
@@ -441,4 +489,13 @@ func RecordForwardLatencySample(forwardLatency int64) {
 func RecordForwardLatency(p90 uint32) {
 	forwardLatency.Store(p90)
 	promForwardLatency.Set(float64(p90))
+}
+
+func RecordForwardProcessingPerWrite(mean uint32) {
+	forwardProcessingPerWrite.Store(mean)
+	promForwardProcessingPerWrite.Set(float64(mean))
+}
+
+func RecordForwardProcessingPerWriteSample(processingNs int64) {
+	promForwardProcessingPerWriteHist.Observe(float64(processingNs))
 }

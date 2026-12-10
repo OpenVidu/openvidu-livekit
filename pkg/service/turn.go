@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/jxskiss/base62"
-	"github.com/pion/stun/v3"
+	"github.com/pion/stun/v4"
 	"github.com/pion/turn/v5"
 	"github.com/pires/go-proxyproto"
 	"github.com/pkg/errors"
@@ -66,6 +66,18 @@ func parsePeerCIDRs(field string, cidrs []string) ([]*net.IPNet, error) {
 		parsed = append(parsed, ipnet)
 	}
 	return parsed, nil
+}
+
+// hasIPv6BindAddress reports whether any TURN bind address is IPv6, the only
+// kind that can open an IPv6 relay. It classifies addresses the same way
+// NewTurnServer picks the node IP for each one.
+func hasIPv6BindAddress(addrs []string) bool {
+	for _, addr := range addrs {
+		if net.ParseIP(addr).To4() == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // BEGIN OPENVIDU BLOCK — added rc parameter for TURNSecurity
@@ -113,6 +125,11 @@ func NewTurnServer(conf *config.Config, authHandler turn.AuthHandler, standalone
 		Realm:         LivekitRealm,
 		AuthHandler:   authHandler,
 		LoggerFactory: pionlogger.NewLoggerFactory(logger.GetLogger()),
+		// without REQUESTED-ADDRESS-FAMILY, pion picks the relay family from the
+		// address the client reached, so an IPv6 client of a dual-stack 0.0.0.0
+		// listener would be refused (508) an IPv6 relay that no IPv4 bind address
+		// can open. With no IPv6 bind address, keep the RFC 8656 default of IPv4.
+		StrictAddressFamily: !hasIPv6BindAddress(turnConf.BindAddresses),
 	}
 
 	// cap concurrent relay allocations per participant so one credential cannot
@@ -123,10 +140,31 @@ func NewTurnServer(conf *config.Config, authHandler turn.AuthHandler, standalone
 		serverConfig.EventHandler = quota.eventHandler()
 	}
 
+	var permissionBudget *turnPermissionBudget
+	if turnConf.PerAllocationPermissionLimit > 0 {
+		permissions := newTURNPermissionBudget(turnConf.PerAllocationPermissionLimit)
+		allocationEvents := serverConfig.EventHandler
+		serverConfig.EventHandler.OnAllocationCreated = func(src, dst net.Addr, protocol, userID, realm string, relay net.Addr, requestedPort int) {
+			if allocationEvents.OnAllocationCreated != nil {
+				allocationEvents.OnAllocationCreated(src, dst, protocol, userID, realm, relay, requestedPort)
+			}
+			permissions.OnCreated(src, dst)
+		}
+		serverConfig.EventHandler.OnAllocationDeleted = func(src, dst net.Addr, protocol, userID, realm string) {
+			permissions.OnDeleted(src, dst)
+			if allocationEvents.OnAllocationDeleted != nil {
+				allocationEvents.OnAllocationDeleted(src, dst, protocol, userID, realm)
+			}
+		}
+		// Checked after the configured address policy, below.
+		permissionBudget = permissions
+	}
+
 	var logValues []any
 	logValues = append(logValues, "turn.relay_range_start", turnConf.RelayPortRangeStart)
 	logValues = append(logValues, "turn.relay_range_end", turnConf.RelayPortRangeEnd)
 	logValues = append(logValues, "turn.per_user_relay_allocation_limit", turnConf.PerUserRelayAllocationLimit)
+	logValues = append(logValues, "turn.per_allocation_permission_limit", turnConf.PerAllocationPermissionLimit)
 
 	// embedded TURN shares the host with the SFU, limit relays to this host to its media ports
 	var localIPs map[netip.Addr]struct{}
@@ -156,10 +194,13 @@ func NewTurnServer(conf *config.Config, authHandler turn.AuthHandler, standalone
 	for _, addr := range turnConf.BindAddresses {
 		// BEGIN OPENVIDU BLOCK
 		// Use the resolved relay address (which may come from explicit config,
-		// preferred interface, or NodeIP) instead of per-bind nodeIP.
+		// preferred interface, or NodeIP) instead of per-bind nodeIP, for the bind
+		// addresses of its IP family. The others keep the node IP of their family,
+		// so a node with an IPv6 bind address still opens IPv6 relays.
+		bindIsIPv4 := net.ParseIP(addr).To4() != nil
 		effectiveRelayIP := relayAddress
-		if effectiveRelayIP == "" {
-			if net.ParseIP(addr).To4() != nil {
+		if ip := net.ParseIP(effectiveRelayIP); ip == nil || (ip.To4() != nil) != bindIsIPv4 {
+			if bindIsIPv4 {
 				effectiveRelayIP = conf.RTC.NodeIP.V4
 			} else {
 				effectiveRelayIP = conf.RTC.NodeIP.V6
@@ -183,10 +224,15 @@ func NewTurnServer(conf *config.Config, authHandler turn.AuthHandler, standalone
 		// BEGIN OPENVIDU BLOCK
 		// Enforce the cluster-node peer-IP allowlist (plus the configured
 		// AllowRestrictedPeerCIDRs / DenyPeerCIDRs rules). This replaces the
-		// inline handler, which allows relaying to any public IP.
-		permissionHandler := turnSecurity.PermissionHandler()
+		// inline handler, which allows relaying to any public IP. The permission
+		// budget is still checked last, as the inline handler does.
+		openviduPermissionHandler := turnSecurity.PermissionHandler()
+		permissionHandler := func(clientAddr net.Addr, peerIP net.IP) bool {
+			return openviduPermissionHandler(clientAddr, peerIP) && (permissionBudget == nil || permissionBudget.Allow(clientAddr, peerIP))
+		}
 		// END OPENVIDU BLOCK
 
+		relayAddrGen = newNoBroadcastRelayAddressGenerator(relayAddrGen)
 		// BEGIN OPENVIDU BLOCK
 		// In place of upstream's newRejectTCPRelayAddressGenerator: RFC 6062 TCP relays stay an opt-in (turn.enable_rfc6062).
 		relayAddrGen = newOpenViduTCPRelayAddrGen(relayAddrGen, uint16(conf.RTC.ICEPortRangeStart), uint16(conf.RTC.ICEPortRangeEnd), turnConf.EnableRFC6062)
@@ -363,6 +409,16 @@ func NewTURNAuthHandler(keyProvider auth.KeyProvider) *TURNAuthHandler {
 	return &TURNAuthHandler{
 		keyProvider: keyProvider,
 	}
+}
+
+// turnQuotaPrincipal is stable across reconnects and new participant SIDs. The
+// credential remains an opaque signed three-field username, so existing TURN
+// nodes can authenticate it without a protocol migration. Length prefixes keep
+// different room/identity tuples distinct even if they contain separators.
+func turnQuotaPrincipal(apiKey string, room livekit.RoomName, identity livekit.ParticipantIdentity) livekit.ParticipantID {
+	input := fmt.Appendf(nil, "%d:%s%d:%s%d:%s", len(apiKey), apiKey, len(room), room, len(identity), identity)
+	digest := sha256.Sum256(input)
+	return livekit.ParticipantID("TQ_" + base62.EncodeToString(digest[:]))
 }
 
 func (h *TURNAuthHandler) CreateUsername(apiKey string, pID livekit.ParticipantID, ttlSeconds int) (string, int64) {
