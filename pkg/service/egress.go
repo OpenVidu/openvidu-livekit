@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/twitchtv/twirp"
 
@@ -30,12 +31,17 @@ import (
 	"github.com/livekit/protocol/utils"
 	"github.com/livekit/protocol/utils/guid"
 	"github.com/livekit/psrpc"
+	"github.com/livekit/psrpc/pkg/middleware"
 
 	"github.com/livekit/livekit-server/pkg/rtc"
+)
 
-	// BEGIN OPENVIDU BLOCK
-	"time"
-	// END OPENVIDU BLOCK
+// How long and how often an RPC to a live egress or ingress is retried while
+// nothing is subscribed for it, such as one that is starting or whose end is not
+// recorded yet.
+var (
+	noSubscriberRetryTimeout  = 3 * time.Second
+	noSubscriberRetryInterval = time.Second
 )
 
 type EgressService struct {
@@ -385,60 +391,49 @@ func (s *EgressService) StopEgress(ctx context.Context, req *livekit.StopEgressR
 		return nil, twirpAuthError(err)
 	}
 
-	info, err = s.launcher.StopEgress(ctx, req)
-	if err != nil {
+	// An egress that already ended has no server to receive the stop. Rather than
+	// let psrpc retry that, check the egress, and retry only while it is still live.
+	stopCtx := middleware.WithoutNoSubscriberRetry(ctx)
+	deadline := time.Now().Add(noSubscriberRetryTimeout)
+	for {
+		info, err = s.launcher.StopEgress(stopCtx, req)
+		if err == nil {
+			return info, nil
+		}
+
 		var loadErr error
 		info, loadErr = s.io.GetEgress(ctx, &rpc.GetEgressRequest{EgressId: req.EgressId})
 		if loadErr != nil {
 			return nil, loadErr
 		}
 
-		// BEGIN OPENVIDU BLOCK
-		// Nothing answered for this egress: its handler died without reporting
-		// its end and the row would stay active forever. Ending it here makes
-		// the stop request the operator's way out.
-		// One unanswered call is not enough to tell: psrpc gives up after about
-		// 3 s (three tries, each waiting a second for a handler to claim it), so
-		// a Redis or host stall of a few seconds swallows it, and the live
-		// handler would then record until the room ends while its row says
-		// lost. So the stop is sent once more, and the row read again, before
-		// the egress is given up.
-		if egressUnreachable(err) && !egressEnded(info) {
-			retried, retryErr := s.launcher.StopEgress(ctx, req)
-			if retryErr == nil {
-				return retried, nil
-			}
-			err = retryErr
-			if reloaded, loadErr := s.io.GetEgress(ctx, &rpc.GetEgressRequest{EgressId: req.EgressId}); loadErr == nil {
-				info = reloaded
-			}
-		}
-		if egressUnreachable(err) && !egressEnded(info) {
-			if updater, ok := s.io.(egressUpdater); ok {
-				update := func(ctx context.Context, info *livekit.EgressInfo) error {
-					_, err := updater.UpdateEgress(ctx, info)
-					return err
-				}
-				if lost, lostErr := markEgressLost(ctx, update, info, time.Now()); lostErr == nil {
-					logger.Warnw("egress lost: no handler answered the stop request, marked as failed", nil,
-						"egressID", req.EgressId)
-					return lost, nil
-				}
-			}
-		}
-		// END OPENVIDU BLOCK
-
 		switch info.Status {
 		case livekit.EgressStatus_EGRESS_STARTING,
 			livekit.EgressStatus_EGRESS_ACTIVE:
-			return nil, err
+			var nse *psrpc.NoSubscriberError
+			if !errors.As(err, &nse) || time.Now().After(deadline) {
+
+				// BEGIN OPENVIDU BLOCK
+				// No handler was subscribed for this live egress during the whole retry: it died without reporting its end,
+				// and the row would stay active forever. Ending it here makes the stop request the operator's way out.
+				if lost, ok := s.openviduMarkEgressLost(ctx, err, info); ok {
+					return lost, nil
+				}
+				// END OPENVIDU BLOCK
+
+				return nil, err
+			}
 		default:
 			return nil, twirp.NewError(twirp.FailedPrecondition,
 				fmt.Sprintf("egress with status %s cannot be stopped", info.Status.String()))
 		}
-	}
 
-	return info, nil
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(noSubscriberRetryInterval):
+		}
+	}
 }
 
 func (s *egressLauncher) StopEgress(ctx context.Context, req *livekit.StopEgressRequest) (*livekit.EgressInfo, error) {

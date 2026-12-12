@@ -52,7 +52,7 @@ func (restrictedParticipant) UsesPrivateCandidatesOnly() bool {
 func TestRestrictedParticipantGetsNoICEServers(t *testing.T) {
 	participant := restrictedParticipant{&typesfakes.FakeLocalParticipant{}}
 	participant.KindReturns(livekit.ParticipantInfo_STANDARD)
-	require.Nil(t, (&RoomManager{}).iceServersForParticipant("key", participant, false))
+	require.Nil(t, (&RoomManager{}).iceServersForParticipant("key", "room", participant, false))
 }
 
 // END OPENVIDU BLOCK

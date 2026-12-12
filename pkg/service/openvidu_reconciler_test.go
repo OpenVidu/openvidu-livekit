@@ -613,10 +613,21 @@ func recordingCtx() context.Context {
 	return WithGrants(context.Background(), &auth.ClaimGrants{Video: &auth.VideoGrant{RoomRecord: true}}, "")
 }
 
+// shortStopRetry shortens the retry StopEgress makes while no handler is subscribed for a live egress.
+func shortStopRetry(t *testing.T) {
+	timeout, interval := noSubscriberRetryTimeout, noSubscriberRetryInterval
+	noSubscriberRetryTimeout, noSubscriberRetryInterval = 50*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { noSubscriberRetryTimeout, noSubscriberRetryInterval = timeout, interval })
+}
+
+// what psrpc answers when no egress handler is subscribed for the egress
+var errNoSubscriber = psrpc.NewNoSubscriberError(3 * time.Second)
+
 func TestStopEgressMarksLostAnEgressNobodyAnswersFor(t *testing.T) {
+	shortStopRetry(t)
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_lost", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
-	f.launcher.answers["EG_lost"] = psrpc.ErrRequestTimedOut
+	f.launcher.answers["EG_lost"] = errNoSubscriber
 	svc := &EgressService{launcher: f.launcher, io: &ioStub{store: f.store}}
 
 	info, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_lost"})
@@ -625,14 +636,15 @@ func TestStopEgressMarksLostAnEgressNobodyAnswersFor(t *testing.T) {
 	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, info.Status)
 	require.Equal(t, egressLostError, info.Error)
 	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, f.egressStatus(t, "EG_lost"))
-	require.Equal(t, []string{"EG_lost", "EG_lost"}, f.launcher.asked, "the stop is sent once more before giving up")
+	require.Greater(t, len(f.launcher.asked), 1, "the stop is retried while the egress is live before it is given up")
 }
 
-func TestStopEgressSendsTheStopAgainBeforeGivingAnEgressUp(t *testing.T) {
+func TestStopEgressDoesNotMarkLostAnEgressWhoseHandlerAnswersDuringTheRetry(t *testing.T) {
+	shortStopRetry(t)
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_stalled", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
 	// the first request is lost in a Redis stall, the live handler answers the second one
-	f.launcher.answers["EG_stalled"] = psrpc.ErrRequestTimedOut
+	f.launcher.answers["EG_stalled"] = errNoSubscriber
 	f.launcher.beforeAnswer = func(egressId string) {
 		if len(f.launcher.asked) == 2 {
 			f.launcher.answers[egressId] = nil
@@ -649,10 +661,28 @@ func TestStopEgressSendsTheStopAgainBeforeGivingAnEgressUp(t *testing.T) {
 	require.Equal(t, livekit.EgressStatus_EGRESS_ACTIVE, f.egressStatus(t, "EG_stalled"))
 }
 
+func TestStopEgressDoesNotMarkLostAnEgressWhoseHandlerTookTheRequest(t *testing.T) {
+	shortStopRetry(t)
+	f := newReconcileFixture(t)
+	f.egress(t, "EG_slow", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
+	// a handler took the request and did not answer in time: it is there
+	f.launcher.answers["EG_slow"] = psrpc.ErrRequestTimedOut
+	io := &ioStub{store: f.store}
+	svc := &EgressService{launcher: f.launcher, io: io}
+
+	_, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_slow"})
+
+	require.ErrorIs(t, err, psrpc.ErrRequestTimedOut)
+	require.Equal(t, 0, io.updates)
+	require.Equal(t, livekit.EgressStatus_EGRESS_ACTIVE, f.egressStatus(t, "EG_slow"))
+	require.Equal(t, []string{"EG_slow"}, f.launcher.asked, "upstream does not retry a request a handler took")
+}
+
 func TestStopEgressLeavesAnEgressThatEndedDuringTheRetryAlone(t *testing.T) {
+	shortStopRetry(t)
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_ending", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
-	f.launcher.answers["EG_ending"] = psrpc.ErrRequestTimedOut
+	f.launcher.answers["EG_ending"] = errNoSubscriber
 	// its handler reports the end while the second request goes unanswered
 	f.launcher.beforeAnswer = func(egressId string) {
 		if len(f.launcher.asked) == 2 {
@@ -684,9 +714,10 @@ func TestStopEgressReportsTheHandlerErrorWhenTheEgressIsNotLost(t *testing.T) {
 }
 
 func TestStopEgressReportsTheTimeoutWhenMarkingLostFails(t *testing.T) {
+	shortStopRetry(t)
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_lost", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
-	f.launcher.answers["EG_lost"] = psrpc.ErrRequestTimedOut
+	f.launcher.answers["EG_lost"] = errNoSubscriber
 	svc := &EgressService{launcher: f.launcher, io: &ioStub{store: f.store, updateErr: errors.New("redis is down")}}
 
 	_, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_lost"})
@@ -698,7 +729,7 @@ func TestStopEgressReportsTheTimeoutWhenMarkingLostFails(t *testing.T) {
 func TestStopEgressRefusesToEndAnEgressThatAlreadyEnded(t *testing.T) {
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_done", "room", livekit.EgressStatus_EGRESS_COMPLETE, f.now.Add(-time.Hour))
-	f.launcher.answers["EG_done"] = psrpc.ErrRequestTimedOut // its handler is long gone, rightly so
+	f.launcher.answers["EG_done"] = errNoSubscriber // its handler is long gone, rightly so
 	io := &ioStub{store: f.store}
 	svc := &EgressService{launcher: f.launcher, io: io}
 
@@ -712,9 +743,10 @@ func TestStopEgressRefusesToEndAnEgressThatAlreadyEnded(t *testing.T) {
 }
 
 func TestStopEgressWithoutAnUpdaterReportsTheHandlerError(t *testing.T) {
+	shortStopRetry(t)
 	f := newReconcileFixture(t)
 	f.egress(t, "EG_lost", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
-	f.launcher.answers["EG_lost"] = psrpc.ErrRequestTimedOut
+	f.launcher.answers["EG_lost"] = errNoSubscriber
 	svc := &EgressService{launcher: f.launcher, io: &plainIOStub{store: f.store}}
 
 	_, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_lost"})

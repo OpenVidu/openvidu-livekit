@@ -59,7 +59,7 @@ type reconcileStore interface {
 	IngressStore
 }
 
-// egressUpdater is what the lost-egress fallback of StopEgress needs from the
+// egressUpdater is what the lost-egress fallback of StopEgress (openviduMarkEgressLost) needs from the
 // IO service. IOClient, the narrowed view the egress service holds, does not
 // declare UpdateEgress, but wire binds it to *IOInfoService, which has it.
 type egressUpdater interface {
@@ -233,6 +233,28 @@ func markEgressLost(ctx context.Context, update func(context.Context, *livekit.E
 		return nil, err
 	}
 	return lost, nil
+}
+
+// openviduMarkEgressLost ends a live egress that StopEgress gave up on because no handler was subscribed for it
+// during the whole retry, which leaves err a NoSubscriberError: its handler died without reporting the end. Any
+// other error means a handler took the request, so the egress is left as it is. info is the row StopEgress has
+// just read again, so an egress whose handler reported its end meanwhile is never marked lost.
+func (s *EgressService) openviduMarkEgressLost(ctx context.Context, err error, info *livekit.EgressInfo) (*livekit.EgressInfo, bool) {
+	var nse *psrpc.NoSubscriberError
+	updater, ok := s.io.(egressUpdater)
+	if !errors.As(err, &nse) || !ok || egressEnded(info) {
+		return nil, false
+	}
+	update := func(ctx context.Context, info *livekit.EgressInfo) error {
+		_, err := updater.UpdateEgress(ctx, info)
+		return err
+	}
+	lost, lostErr := markEgressLost(ctx, update, info, time.Now())
+	if lostErr != nil {
+		return nil, false
+	}
+	logger.Warnw("egress lost: no handler answered the stop request, marked as failed", nil, "egressID", info.EgressId)
+	return lost, true
 }
 
 // egressEnded reports whether an egress row is in a terminal status.

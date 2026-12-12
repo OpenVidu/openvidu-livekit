@@ -127,3 +127,24 @@ func TestConfig_SentinelRedisTimeoutDefaults(t *testing.T) {
 		})
 	}
 }
+
+// openvidu.use_global_cpu_monitoring is an alias of node_stats.host_cpu, which cmd/server reads to measure the CPU of the host.
+func TestConfig_GlobalCpuMonitoringTurnsOnHostCPU(t *testing.T) {
+	testCases := []struct {
+		name   string
+		config string
+		want   bool
+	}{
+		{name: "neither key", config: ``, want: false},
+		{name: "openvidu.use_global_cpu_monitoring", config: "openvidu:\n  use_global_cpu_monitoring: true", want: true},
+		{name: "node_stats.host_cpu", config: "node_stats:\n  host_cpu: true", want: true},
+		{name: "both keys", config: "openvidu:\n  use_global_cpu_monitoring: true\nnode_stats:\n  host_cpu: true", want: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			conf, err := NewConfig(tc.config, true, nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, conf.NodeStats.HostCPU)
+		})
+	}
+}

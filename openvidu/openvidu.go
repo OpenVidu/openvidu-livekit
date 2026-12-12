@@ -18,16 +18,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 
 	"github.com/livekit/livekit-server/pkg/config"
 	"github.com/livekit/livekit-server/pkg/service"
 	"github.com/livekit/livekit-server/pkg/telemetry"
-	"github.com/livekit/livekit-server/pkg/telemetry/prometheus"
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
 
-	"github.com/OpenVidu/openvidu-golang-utils/monitor"
 	"github.com/livekit/livekit-server/openvidu/analytics"
 	"github.com/livekit/livekit-server/openvidu/livekithelper"
 	"github.com/livekit/livekit-server/openvidu/openviduconfig"
@@ -37,10 +34,6 @@ var analyticsEnabled bool
 
 // Start starts the OpenVidu services of the server. An error means the server must not start.
 func Start(conf *config.Config, server *service.LivekitServer) error {
-	if conf.OpenVidu.UseGlobalCpuMonitoring {
-		startGlobalCPUMonitor()
-	}
-
 	if conf.OpenVidu.Analytics.Enabled {
 		livekithelper.Init(server)
 		node := server.Node()
@@ -72,14 +65,4 @@ func Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), analytics.ShutdownTimeout)
 	defer cancel()
 	analytics.Stop(ctx)
-}
-
-func startGlobalCPUMonitor() {
-	m := monitor.NewMonitor(monitor.WithLogger(logger.GetLogger()))
-	m.Start()
-	numCPU := float64(runtime.NumCPU())
-	prometheus.SetHostCPULoadFunc(func() float32 {
-		return float32(1 - m.GetHostCpuIdle()/numCPU)
-	})
-	logger.Infow("global CPU monitoring enabled. Using host-wide CPU load")
 }
