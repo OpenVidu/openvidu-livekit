@@ -6,7 +6,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/livekit/protocol/codecs/mime"
 	"github.com/livekit/protocol/livekit"
+
+	"github.com/livekit/livekit-server/pkg/sfu/buffer"
 )
 
 // A backup codec announced as livekit-client does (publishAdditionalCodecForTrack): the codec without
@@ -106,6 +109,59 @@ func TestBackupCodecTakesItsOwnLayers(t *testing.T) {
 		require.NotNil(t, ti)
 		require.Equal(t, [][4]uint32{{uint32(livekit.VideoQuality_HIGH), 640, 360, 800_000}}, layersOf(ti, "video/vp8"))
 	})
+}
+
+// The quality that a subscriber of a backup codec asks the publisher for before the backup is published, computed as
+// SubscribedTrack.OnCodecNegotiated (HIGH, as a spatial layer) and MediaTrack (that spatial layer, as a quality) do.
+func TestBackupCodecQualityBeforeItsPublication(t *testing.T) {
+	low := &livekit.VideoLayer{Quality: livekit.VideoQuality_LOW, Width: 960, Height: 540, Bitrate: 625_000}
+	medium := &livekit.VideoLayer{Quality: livekit.VideoQuality_MEDIUM, Width: 1920, Height: 1080, Bitrate: 2_500_000}
+	high := &livekit.VideoLayer{Quality: livekit.VideoQuality_HIGH, Width: 1920, Height: 1080, Bitrate: 3_000_000}
+
+	for _, tc := range []struct {
+		name    string
+		source  livekit.TrackSource
+		mode    livekit.VideoLayer_Mode
+		layers  []*livekit.VideoLayer
+		highest livekit.VideoQuality
+	}{
+		// The AddTrackRequest of livekit-client 2.26.2 for an AV1 screen share with its defaults.
+		{"screen share in two simulcast streams", livekit.TrackSource_SCREEN_SHARE,
+			livekit.VideoLayer_ONE_SPATIAL_LAYER_PER_STREAM, []*livekit.VideoLayer{low, medium}, livekit.VideoQuality_MEDIUM},
+		{"camera in three spatial layers", livekit.TrackSource_CAMERA,
+			livekit.VideoLayer_MULTIPLE_SPATIAL_LAYERS_PER_STREAM, []*livekit.VideoLayer{low, medium, high}, livekit.VideoQuality_HIGH},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newParticipantForTest("test")
+			ti := p.addPendingTrack(&livekit.AddTrackRequest{
+				Cid:    "cidAV1",
+				Type:   livekit.TrackType_VIDEO,
+				Source: tc.source,
+				Width:  1920,
+				Height: 1080,
+				Layers: tc.layers,
+				SimulcastCodecs: []*livekit.SimulcastCodec{
+					{Codec: "av1", Cid: "cidAV1", VideoLayerMode: tc.mode},
+					{Codec: "vp8"},
+				},
+				BackupCodecPolicy: livekit.BackupCodecPolicy_PREFER_REGRESSION,
+			})
+			require.NotNil(t, ti)
+			p.pendingTracksLock.Lock()
+			published := p.addMediaTrack("cidAV1", ti).ToProto()
+			p.pendingTracksLock.Unlock()
+
+			vp8 := mime.MimeTypeVP8
+			spatial := buffer.GetSpatialLayerForVideoQuality(vp8, livekit.VideoQuality_HIGH, published)
+			require.Equal(t, tc.highest, buffer.GetVideoQualityForSpatialLayer(vp8, spatial, published),
+				"quality asked for HIGH")
+			for _, l := range tc.layers {
+				spatial := buffer.GetSpatialLayerForVideoQuality(vp8, l.Quality, published)
+				require.Equal(t, l.Quality, buffer.GetVideoQualityForSpatialLayer(vp8, spatial, published),
+					"quality asked for %s", l.Quality)
+			}
+		})
+	}
 }
 
 // END OPENVIDU BLOCK
