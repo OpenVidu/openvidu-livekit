@@ -111,6 +111,9 @@ type RoomManager struct {
 	// that connect from inside it. Empty when openvidu.egress_public_candidates is set or the node
 	// has no private IP.
 	egressPrivateIPs []string
+	// The data topics that the participants with the attribute openvidu.data.permissions publish
+	// and receive
+	dataPermissions *rtc.DataPermissions
 	// END OPENVIDU BLOCK
 
 	subscribePacer *rtc.SubscribePacer
@@ -215,6 +218,7 @@ func NewLocalRoomManager(
 		subscribePacer:    rtc.NewSubscribePacer(conf.Limit.SubscribePaceShadowRates),
 		// BEGIN OPENVIDU BLOCK
 		egressPrivateIPs: egressPrivateIPs,
+		dataPermissions:  rtc.NewDataPermissions(),
 		// END OPENVIDU BLOCK
 
 		rooms: make(map[livekit.RoomName]*rtc.Room),
@@ -677,6 +681,10 @@ func (r *RoomManager) StartSession(
 		MediaBatchIOEnabled: r.config.RTC.BatchIO.BatchSize > 0 &&
 			(r.config.RTC.ICEPortRangeStart == 0 || r.config.RTC.ICEPortRangeEnd == 0) &&
 			r.config.RTC.UDPPort.Valid(),
+		// BEGIN OPENVIDU BLOCK
+		DataPermissions: r.dataPermissions,
+		ReceiveFilter:   r.dataPermissions.ReceiveFilter(),
+		// END OPENVIDU BLOCK
 	})
 	if err != nil {
 		prometheus.IncrementParticipantRtcCanceled(1, enableWarp, pi.Client.GetSdk())

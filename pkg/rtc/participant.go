@@ -256,6 +256,9 @@ type ParticipantParams struct {
 	DisableNominationFollower         bool
 	MediaBatchIOEnabled               bool
 	ReceiveFilter                     types.ReceiveFilter
+	// BEGIN OPENVIDU BLOCK
+	DataPermissions *DataPermissions
+	// END OPENVIDU BLOCK
 }
 
 type ParticipantImpl struct {
@@ -758,6 +761,15 @@ func (p *ParticipantImpl) UpdateMetadata(update *livekit.UpdateParticipantMetada
 		err = signalling.ErrUpdateOwnMetadataNotAllowed
 		return sendRequestResponse()
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	if !fromAdmin && p.params.DataPermissions.SetsReservedAttributes(update.Attributes) {
+		requestResponse.Reason = livekit.RequestResponse_NOT_ALLOWED
+		requestResponse.Message = "openvidu.data attributes are set by the server only"
+		err = signalling.ErrUpdateOwnMetadataNotAllowed
+		return sendRequestResponse()
+	}
+	// END OPENVIDU BLOCK
 
 	// shortcut: two concurrent updates can each pass before either is stored, serialize check and store if that matters
 	if err = p.checkMetadataLimits(update.Name, update.Metadata, p.mergedAttributes(update.Attributes)); err != nil {
@@ -1676,6 +1688,9 @@ func (p *ParticipantImpl) Close(sendLeave bool, reason types.ParticipantCloseRea
 	p.closeReason.Store(reason)
 	p.clearDisconnectTimer()
 	p.clearMigrationTimer()
+	// BEGIN OPENVIDU BLOCK
+	p.params.DataPermissions.Forget(p.ID())
+	// END OPENVIDU BLOCK
 
 	if sendLeave {
 		p.sendLeaveRequest(
@@ -2902,6 +2917,14 @@ func (p *ParticipantImpl) handleReceivedDataMessage(kind livekit.DataPacket_Kind
 			dp.ParticipantIdentity = string(p.params.Identity)
 		}
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	if shouldForwardData && !p.params.DataPermissions.CanPublish(p.ID(), p.ClaimGrants(), dp) {
+		p.pubLogger.Debugw("dropping data packet on a channel the participant cannot publish to")
+		shouldForwardData = false
+	}
+	defer p.params.DataPermissions.Forwarded(p.ID(), dp)
+	// END OPENVIDU BLOCK
 
 	if shouldForwardData {
 		p.listener().OnDataMessage(p, kind, dp)
