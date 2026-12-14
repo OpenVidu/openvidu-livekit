@@ -3590,6 +3590,10 @@ func (p *ParticipantImpl) addPendingTrack(req *livekit.AddTrackRequest) *livekit
 				ti.Simulcast = true
 			}
 		}
+
+		// BEGIN OPENVIDU BLOCK
+		openviduSetCodecSpatialLayers(ti)
+		// END OPENVIDU BLOCK
 	}
 
 	if p.getPublishedTrackBySignalCid(req.Cid) != nil || p.getPublishedTrackBySdpCid(req.Cid) != nil || p.pendingTracks[req.Cid] != nil {
