@@ -454,6 +454,17 @@ func TestRedisListRoomsRequestedNamesAreUnique(t *testing.T) {
 	for _, name := range []string{"alpha", "beta"} {
 		require.NoError(t, store.StoreRoom(ctx, &livekit.Room{Name: name, Sid: "RM_" + name}, nil))
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	// The test packages share one Redis while they run in parallel, and test/ flushes it only when a multi-node test
+	// ends: left there, these rooms turned up in the room list of test/'s TestMultiNodeRoomList ("should have 2 items").
+	t.Cleanup(func() {
+		for _, name := range []string{"alpha", "beta"} {
+			_ = store.DeleteRoom(context.Background(), livekit.RoomName(name))
+		}
+	})
+	// END OPENVIDU BLOCK
+
 	cases := []struct {
 		name      string
 		requested []livekit.RoomName

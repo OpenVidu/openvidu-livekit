@@ -620,8 +620,13 @@ func shortStopRetry(t *testing.T) {
 	t.Cleanup(func() { noSubscriberRetryTimeout, noSubscriberRetryInterval = timeout, interval })
 }
 
-// what psrpc answers when no egress handler is subscribed for the egress
-var errNoSubscriber = psrpc.NewNoSubscriberError(3 * time.Second)
+// What psrpc answers when no egress handler is subscribed for the egress. errNoSubscriber is the NATS bus's answer,
+// the only broker that reports a request nothing received; errNoHandlerClaimed is the Redis bus's, where a request
+// that no handler claimed fails after psrpc's own retries (TestStopEgressOverRedisMarksLostAnEgressNoHandlerAnswersFor).
+var (
+	errNoSubscriber     = psrpc.NewNoSubscriberError(3 * time.Second)
+	errNoHandlerClaimed = psrpc.ErrNoResponse
+)
 
 func TestStopEgressMarksLostAnEgressNobodyAnswersFor(t *testing.T) {
 	shortStopRetry(t)
@@ -637,6 +642,41 @@ func TestStopEgressMarksLostAnEgressNobodyAnswersFor(t *testing.T) {
 	require.Equal(t, egressLostError, info.Error)
 	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, f.egressStatus(t, "EG_lost"))
 	require.Greater(t, len(f.launcher.asked), 1, "the stop is retried while the egress is live before it is given up")
+}
+
+func TestStopEgressMarksLostAnEgressNoHandlerClaimedOnRedis(t *testing.T) {
+	f := newReconcileFixture(t)
+	f.egress(t, "EG_lost", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
+	f.launcher.answers["EG_lost"] = errNoHandlerClaimed
+	svc := &EgressService{launcher: f.launcher, io: &ioStub{store: f.store}}
+
+	info, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_lost"})
+
+	require.NoError(t, err)
+	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, info.Status)
+	require.Equal(t, egressLostError, info.Error)
+	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, f.egressStatus(t, "EG_lost"))
+	require.Equal(t, []string{"EG_lost"}, f.launcher.asked, "upstream retries only a NoSubscriberError")
+}
+
+func TestStopEgressLeavesAnEgressThatEndedDuringTheStopAloneOnRedis(t *testing.T) {
+	f := newReconcileFixture(t)
+	f.egress(t, "EG_ending", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
+	f.launcher.answers["EG_ending"] = errNoHandlerClaimed
+	// its handler reports the end while the stop goes unclaimed
+	f.launcher.beforeAnswer = func(egressId string) {
+		f.egress(t, egressId, "room", livekit.EgressStatus_EGRESS_COMPLETE, f.now)
+	}
+	io := &ioStub{store: f.store}
+	svc := &EgressService{launcher: f.launcher, io: io}
+
+	_, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_ending"})
+
+	var terr twirp.Error
+	require.ErrorAs(t, err, &terr)
+	require.Equal(t, twirp.FailedPrecondition, terr.Code())
+	require.Equal(t, 0, io.updates, "the end its handler reported is kept")
+	require.Equal(t, livekit.EgressStatus_EGRESS_COMPLETE, f.egressStatus(t, "EG_ending"))
 }
 
 func TestStopEgressDoesNotMarkLostAnEgressWhoseHandlerAnswersDuringTheRetry(t *testing.T) {
