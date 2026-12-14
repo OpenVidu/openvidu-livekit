@@ -36,9 +36,11 @@ import (
 // runs on and with the psrpc client the server builds: no handler is subscribed for the egress, as after a crash of
 // the egress service. On that bus psrpc cannot tell that nothing received the stop: it gives up after its retries
 // with a plain ErrNoResponse, never with the NoSubscriberError that only the NATS broker lets it report.
+// It takes about 9 s, so it has a Redis of its own: test/ flushes the Redis the packages share whenever one of its
+// multi-node tests ends, which deleted the egress of this test midway in CI ("egress does not exist").
 func TestStopEgressOverRedisMarksLostAnEgressNoHandlerAnswersFor(t *testing.T) {
 	ctx := context.Background()
-	rc := redisClient(t)
+	rc := redisClientDocker(t)
 	rs := service.NewRedisStore(rc)
 	bus := redisbus.New(rc)
 	io, err := service.NewIOInfoService(bus, rs, rs, rs, &telemetryfakes.FakeTelemetryService{})
