@@ -43,6 +43,20 @@ func (p *ParticipantImpl) HandlePublishDataTrackRequest(req *livekit.PublishData
 		return
 	}
 
+	// BEGIN OPENVIDU BLOCK
+	if !p.params.DataPermissions.CanPublishTrack(p.ClaimGrants(), req.Name) {
+		p.pubLogger.Warnw("no permission to publish a data track with this name", nil, "req", logger.ProtoWithLimit(req, limits.MaxLoggedProtoBytes))
+		p.sendRequestResponse(&livekit.RequestResponse{
+			Reason:  livekit.RequestResponse_NOT_ALLOWED,
+			Message: "does not have permission to publish a data track with this name",
+			Request: &livekit.RequestResponse_PublishDataTrack{
+				PublishDataTrack: proto.CloneOf(req),
+			},
+		})
+		return
+	}
+	// END OPENVIDU BLOCK
+
 	if !isValidDataTrackHandle(req.PubHandle) {
 		p.pubLogger.Warnw("invalid data track handle", nil, "req", logger.ProtoWithLimit(req, limits.MaxLoggedProtoBytes))
 		p.sendRequestResponse(&livekit.RequestResponse{
@@ -144,6 +158,9 @@ func (p *ParticipantImpl) HandlePublishDataTrackRequest(req *livekit.PublishData
 				p.GetTelemetryListener,
 				p.params.Reporter,
 			),
+			// BEGIN OPENVIDU BLOCK
+			DataPermissions: p.params.DataPermissions,
+			// END OPENVIDU BLOCK
 		},
 		dti,
 	)
@@ -208,6 +225,13 @@ func (p *ParticipantImpl) onReceivedDataTrackMessage(data []byte, arrivalTime in
 		p.params.Logger.Errorw("could not unmarshal data track message", err)
 		return
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	if dt := p.UpDataTrackManager.GetPublishedDataTrack(packet.Handle); dt != nil &&
+		!p.params.DataPermissions.CanPublishTrack(p.ClaimGrants(), dt.Name()) {
+		return
+	}
+	// END OPENVIDU BLOCK
 
 	p.UpDataTrackManager.HandleReceivedDataTrackMessage(data, &packet, arrivalTime)
 

@@ -47,6 +47,8 @@ type senderStreams struct {
 // sender, until its trailer, so that its chunks and trailer get the same decision. A chunk or a
 // trailer of a stream whose header was not seen has an unknown topic, which no pattern grants.
 //
+// The topic of a data track is its name, which the server reads also when its frames are encrypted.
+//
 // A nil *DataPermissions restricts nothing.
 type DataPermissions struct {
 	streams sync.Map // livekit.ParticipantID -> *senderStreams
@@ -76,7 +78,8 @@ func (d *DataPermissions) CanPublish(sender livekit.ParticipantID, grants *auth.
 	patterns, restricted := d.patternsOf(grants)
 
 	if header := dp.GetStreamHeader(); header != nil {
-		opened := d.openStream(sender, header.GetStreamId(), header.GetTopic())
+		// a stream with its content in the header ends with it: no chunk or trailer follows
+		opened := header.InlineContent != nil || d.openStream(sender, header.GetStreamId(), header.GetTopic())
 		return !restricted || (opened && grantsTopic(patterns.Publish, header.GetTopic(), true))
 	}
 
@@ -118,6 +121,25 @@ func (d *DataPermissions) CanReceiveDataPacket(grants *auth.ClaimGrants, dp *liv
 
 	topic, known := d.topicOf(livekit.ParticipantID(dp.GetParticipantSid()), dp)
 	return grantsTopic(patterns.Subscribe, topic, known)
+}
+
+// CanPublishTrack says whether the packets of the data track that a participant with grants publishes
+// are forwarded. The name of a data track is its topic.
+func (d *DataPermissions) CanPublishTrack(grants *auth.ClaimGrants, name string) bool {
+	if d == nil {
+		return true
+	}
+	patterns, restricted := d.patternsOf(grants)
+	return !restricted || grantsTopic(patterns.Publish, name, true)
+}
+
+// CanReceiveTrack says whether the participant with grants receives the packets of the data track.
+func (d *DataPermissions) CanReceiveTrack(grants *auth.ClaimGrants, name string) bool {
+	if d == nil {
+		return true
+	}
+	patterns, restricted := d.patternsOf(grants)
+	return !restricted || grantsTopic(patterns.Subscribe, name, true)
 }
 
 // SetsReservedAttributes says whether an update names an attribute only the server can set.

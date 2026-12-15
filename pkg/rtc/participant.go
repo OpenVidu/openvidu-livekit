@@ -1606,6 +1606,9 @@ func (p *ParticipantImpl) SetMigrateInfo(
 					p.GetTelemetryListener,
 					p.params.Reporter,
 				),
+				// BEGIN OPENVIDU BLOCK
+				DataPermissions: p.params.DataPermissions,
+				// END OPENVIDU BLOCK
 			},
 			dti,
 		)

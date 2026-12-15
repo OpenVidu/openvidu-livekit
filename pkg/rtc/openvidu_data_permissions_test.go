@@ -9,8 +9,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/livekit/protocol/auth"
+	"github.com/livekit/protocol/datatrack"
 	"github.com/livekit/protocol/livekit"
 
+	"github.com/livekit/livekit-server/pkg/routing/routingfakes"
 	"github.com/livekit/livekit-server/pkg/rtc/types"
 	"github.com/livekit/livekit-server/pkg/rtc/types/typesfakes"
 )
@@ -232,6 +234,26 @@ func TestTooManyOpenStreamsAreRefused(t *testing.T) {
 	require.Zero(t, openStreams(d, dataSender))
 }
 
+func TestAStreamSentInItsHeaderIsNotLeftOpen(t *testing.T) {
+	d := NewDataPermissions()
+	speaker := topicGrants(speakerTopics)
+	inline := func(streamID, topic string) *livekit.DataPacket {
+		header := streamHeader(streamID, topic)
+		header.GetStreamHeader().InlineContent = []byte("hi")
+		return header
+	}
+
+	for i := range maxOpenDataStreams * 2 {
+		require.True(t, d.CanPublish(dataSender, speaker, inline(fmt.Sprint(i), "chat.all.message")), i)
+	}
+	require.Zero(t, openStreams(d, dataSender))
+
+	require.False(t, d.CanPublish(dataSender, speaker, inline("denied", "chat.moderators.message")))
+	require.False(t, d.CanReceiveDataPacket(speaker, inline("denied", "chat.moderators.message")))
+	// content sent after it has no known topic
+	require.False(t, d.CanPublish(dataSender, speaker, streamChunk("0")))
+}
+
 func TestReceiveIsDeniedOutOfThePatterns(t *testing.T) {
 	d := NewDataPermissions()
 	moderator := topicGrants(moderatorTopics)
@@ -349,6 +371,72 @@ func TestClosingAParticipantForgetsItsStreams(t *testing.T) {
 
 	require.NoError(t, p.Close(false, types.ParticipantCloseReasonNone, false))
 	require.Zero(t, openStreams(d, p.ID()))
+}
+
+func TestParticipantPublishesOnlyTheDataTracksOfItsTopics(t *testing.T) {
+	for _, test := range []struct {
+		name, topics, track string
+		published           bool
+	}{
+		{"granted", speakerTopics, "chat.all.typing", true},
+		{"denied", speakerTopics, "chat.moderators.typing", false},
+		{"denied to a reader", readerTopics, "chat.all.typing", false},
+		{"without the attribute", "", "chat.moderators.typing", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, _ := newDataParticipant(NewDataPermissions(), test.topics)
+			p.params.EnableDataTracks = true
+			sink := p.params.Sink.(*routingfakes.FakeMessageSink)
+			sent := sink.WriteMessageCallCount()
+
+			p.HandlePublishDataTrackRequest(&livekit.PublishDataTrackRequest{PubHandle: 1, Name: test.track})
+
+			if test.published {
+				require.NotNil(t, p.UpDataTrackManager.GetPublishedDataTrack(1))
+				return
+			}
+			require.Empty(t, p.UpDataTrackManager.GetPublishedDataTracks())
+			require.Equal(t, livekit.RequestResponse_NOT_ALLOWED, lastRequestResponse(t, sink, sent).Reason)
+		})
+	}
+}
+
+func TestDataTrackFramesFollowThePermissionsOfBothSides(t *testing.T) {
+	d := NewDataPermissions()
+	p, _ := newDataParticipant(d, moderatorTopics)
+	p.params.EnableDataTracks = true
+	p.HandlePublishDataTrackRequest(&livekit.PublishDataTrackRequest{PubHandle: 1, Name: "chat.moderators.typing"})
+
+	subscribe := func(id livekit.ParticipantID, topics string) (*typesfakes.FakeLocalParticipant, *typesfakes.FakeDataTrackTransport) {
+		sub := newTestDataTrackSubscriber(id, livekit.ParticipantIdentity(id), false)
+		transport := &typesfakes.FakeDataTrackTransport{}
+		sub.GetDataTrackTransportReturns(transport)
+		sub.ClaimGrantsReturns(topicGrants(topics))
+		_, err := p.UpDataTrackManager.GetPublishedDataTrack(1).AddSubscriber(sub)
+		require.NoError(t, err)
+		return sub, transport
+	}
+	_, moderator := subscribe("PA_moderator", moderatorTopics)
+	promoted, speaker := subscribe("PA_speaker", speakerTopics)
+
+	frame, err := (&datatrack.Packet{Header: datatrack.Header{Handle: 1}, Payload: []byte("hi")}).Marshal()
+	require.NoError(t, err)
+
+	p.onReceivedDataTrackMessage(frame, 0)
+	require.Equal(t, 1, moderator.SendDataTrackMessageCallCount())
+	require.Zero(t, speaker.SendDataTrackMessageCallCount())
+
+	// a promotion of the subscriber takes effect on the next frame
+	promoted.ClaimGrantsReturns(topicGrants(moderatorTopics))
+	p.onReceivedDataTrackMessage(frame, 0)
+	require.Equal(t, 2, moderator.SendDataTrackMessageCallCount())
+	require.Equal(t, 1, speaker.SendDataTrackMessageCallCount())
+
+	// and so does revoking the topic of the publisher
+	p.SetAttributes(map[string]string{DataPermissionsAttribute: speakerTopics})
+	p.onReceivedDataTrackMessage(frame, 0)
+	require.Equal(t, 2, moderator.SendDataTrackMessageCallCount())
+	require.Equal(t, 1, speaker.SendDataTrackMessageCallCount())
 }
 
 // END OPENVIDU BLOCK
