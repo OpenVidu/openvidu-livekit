@@ -235,14 +235,16 @@ func markEgressLost(ctx context.Context, update func(context.Context, *livekit.E
 	return lost, nil
 }
 
-// openviduMarkEgressLost ends a live egress that StopEgress gave up on because no handler was subscribed for it
-// during the whole retry, which leaves err a NoSubscriberError: its handler died without reporting the end. Any
-// other error means a handler took the request, so the egress is left as it is. info is the row StopEgress has
-// just read again, so an egress whose handler reported its end meanwhile is never marked lost.
+// openviduMarkEgressLost ends a live egress that StopEgress gave up on because no handler received the request:
+// its handler died without reporting the end. err is then psrpc.ErrNoResponse. On the Redis bus, which OpenVidu
+// uses, that is how a request no handler claimed ends, after psrpc's own retries (about 3 s). On NATS it comes
+// wrapped in a NoSubscriberError, the error upstream's retry waits on, which only that broker reports. Any other
+// error means a handler took the request (psrpc.ErrRequestTimedOut when it did not answer in time), so the egress
+// is left as it is. info is the row StopEgress has just read again, so an egress whose handler reported its end
+// meanwhile is never marked lost.
 func (s *EgressService) openviduMarkEgressLost(ctx context.Context, err error, info *livekit.EgressInfo) (*livekit.EgressInfo, bool) {
-	var nse *psrpc.NoSubscriberError
 	updater, ok := s.io.(egressUpdater)
-	if !errors.As(err, &nse) || !ok || egressEnded(info) {
+	if !errors.Is(err, psrpc.ErrNoResponse) || !ok || egressEnded(info) {
 		return nil, false
 	}
 	update := func(ctx context.Context, info *livekit.EgressInfo) error {
