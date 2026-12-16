@@ -39,6 +39,9 @@ type DataTrackParams struct {
 	ParticipantID       func() livekit.ParticipantID
 	ParticipantIdentity livekit.ParticipantIdentity
 	BytesTrackStats     *BytesTrackStats
+	// BEGIN OPENVIDU BLOCK
+	DataPermissions *DataPermissions
+	// END OPENVIDU BLOCK
 }
 
 type subscribedDataTrack struct {
@@ -141,6 +144,11 @@ func (d *DataTrack) AddSubscriber(sub types.LocalParticipant) (types.DataDownTra
 		Handle:           handle,
 		Transport:        sub.GetDataTrackTransport(),
 		BytesTrackStats:  bytesStats,
+		// BEGIN OPENVIDU BLOCK
+		CanReceive: func() bool {
+			return d.params.DataPermissions.CanReceiveTrack(sub.ClaimGrants(), d.Name())
+		},
+		// END OPENVIDU BLOCK
 	})
 	if err != nil {
 		bytesStats.Stop()

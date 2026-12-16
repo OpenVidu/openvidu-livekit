@@ -7,6 +7,7 @@ OpenVidu. The changes of the upstream project are listed in `CHANGELOG.md`.
 
 ### Added
 
+- **Data topics per participant**: the server can give a participant the attribute `openvidu.data.permissions`, `{"publish":[...],"subscribe":[...]}`, with the patterns of the data topics it publishes and receives: a topic, or a prefix ending in `*`. A participant with the attribute publishes and receives only the topics that match; every other topic is denied. Data streams are filtered by the topic of their header, including their chunks and trailer, and data tracks by their name. Participants without the attribute, packets without a topic and end-to-end encrypted packets are forwarded as before. Attributes starting with `openvidu.data.` are set by the server only.
 - **Egress media stays in the private network**: participants of kind `EGRESS` get only the private IP of the node as ICE candidate and no STUN or TURN server, and their candidates with a public address are ignored, so the media Egress records no longer leaves through the public IP of the node to come back (in a cloud, through the Internet gateway, billed as data transfer). The private IP is the local side of the `rtc.use_external_ip` mapping; a node without that mapping keeps the previous behaviour. An Egress whose `ws_url` is a public IP, or a name that resolves to one, is taken to run outside the private network and keeps the candidates of any other participant. `openvidu.egress_public_candidates: true` gives those candidates to every Egress.
 
 ### Changed

@@ -202,6 +202,37 @@ configuration key.
 | `openvidu_analytics_migration_processed_total` | `collection`       | Legacy documents replayed: `legacy_events`, `stats`. |
 | `openvidu_analytics_migration_batch_seconds` |                      | Duration of a legacy migration batch.           |
 
+## Data topic permissions
+
+LiveKit lets a participant with `canPublishData` publish any data to anyone, and the sender picks the receivers. The
+server of an application can restrict the data topics a participant publishes and receives, so that, for example, a
+chat with several channels is enforced by the server instead of by its clients. It does so with the attribute
+`openvidu.data.permissions`, in the token or with `UpdateParticipant`:
+
+```json
+{"publish":["chat.all.*"],"subscribe":["chat.all.*","chat.moderators.*","app.signal"]}
+```
+
+- Each entry is a pattern: a topic, which matches only itself, or a prefix when it ends with `*`, which matches every
+  topic that starts with it. `chat.*` matches `chat.moderators.message` too; `*` matches every topic. The fork gives
+  no meaning to any separator: the application names its topics so that its prefixes do not overlap.
+- A participant with the attribute publishes only the topics that match `publish` and receives only those that match
+  `subscribe`. Every other topic is denied, LiveKit's own (`lk.chat`, `lk.transcription`...) and those the server sends
+  included. A value that is not that JSON grants no topic. A packet the sender cannot publish is forwarded to nobody;
+  a receiver that cannot receive it is skipped, also when the packet is replayed to a participant joining.
+- A participant without the attribute, and every packet without a topic (RPC, for instance), are published and
+  received as in LiveKit. `canPublishData` is still needed to publish anything.
+- The attribute takes effect on the next packet. Attributes starting with `openvidu.data.` are set by the server
+  only: a participant cannot set or remove them, even with `canUpdateOwnMetadata`.
+- User packets are filtered by their topic, and data streams by the topic of their header: the chunks and the trailer
+  of a stream get the decision of its header, and those of a stream whose header was not seen are denied to a
+  participant with the attribute. A participant with the attribute can have at most 64 streams open at once; a stream
+  sent whole in its header, as short texts are, does not count.
+- Data tracks are filtered by their name, as if it were a topic: publishing one out of `publish` is refused with
+  `NOT_ALLOWED`, and a participant that subscribes to one out of `subscribe` gets none of its frames. The name is
+  readable by the server also when the frames are end-to-end encrypted.
+- End-to-end encrypted packets cannot be read, so their topic is not filtered. Those of data tracks are, by name.
+
 ## Running locally
 
 Launch the services of [`openvidu/docker-compose-setup`](./openvidu/docker-compose-setup) (Redis, MongoDB, egress, ingress, MinIO and the optional mongo-express):

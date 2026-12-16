@@ -35,6 +35,9 @@ type DataDownTrackParams struct {
 	Handle           uint16
 	Transport        types.DataTrackTransport
 	BytesTrackStats  *BytesTrackStats
+	// BEGIN OPENVIDU BLOCK
+	CanReceive func() bool
+	// END OPENVIDU BLOCK
 }
 
 type DataDownTrack struct {
@@ -116,6 +119,12 @@ func (d *DataDownTrack) SubscriberID() livekit.ParticipantID {
 }
 
 func (d *DataDownTrack) WritePacket(data []byte, packet *datatrack.Packet, _arrivalTime int64) {
+	// BEGIN OPENVIDU BLOCK
+	if d.params.CanReceive != nil && !d.params.CanReceive() {
+		return
+	}
+	// END OPENVIDU BLOCK
+
 	forwardedPacket := *packet
 	forwardedPacket.Handle = d.params.Handle
 	buf, err := forwardedPacket.Marshal()
