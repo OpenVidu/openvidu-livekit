@@ -143,11 +143,7 @@ func (d *DataPermissions) CanReceiveTrack(grants *auth.ClaimGrants, name string)
 }
 
 // SetsReservedAttributes says whether an update names an attribute only the server can set.
-func (d *DataPermissions) SetsReservedAttributes(attributes map[string]string) bool {
-	if d == nil {
-		return false
-	}
-
+func SetsReservedAttributes(attributes map[string]string) bool {
 	for key := range attributes {
 		if strings.HasPrefix(key, dataAttributePrefix) {
 			return true

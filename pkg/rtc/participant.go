@@ -763,7 +763,7 @@ func (p *ParticipantImpl) UpdateMetadata(update *livekit.UpdateParticipantMetada
 	}
 
 	// BEGIN OPENVIDU BLOCK
-	if !fromAdmin && p.params.DataPermissions.SetsReservedAttributes(update.Attributes) {
+	if !fromAdmin && SetsReservedAttributes(update.Attributes) {
 		requestResponse.Reason = livekit.RequestResponse_NOT_ALLOWED
 		requestResponse.Message = "openvidu.data attributes are set by the server only"
 		err = signalling.ErrUpdateOwnMetadataNotAllowed

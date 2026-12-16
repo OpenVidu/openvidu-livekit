@@ -417,6 +417,11 @@ func ValidateConnectRequest(
 		if !claims.Video.GetCanUpdateOwnMetadata() {
 			return res, http.StatusUnauthorized, rtc.ErrPermissionDenied
 		}
+		// BEGIN OPENVIDU BLOCK
+		if rtc.SetsReservedAttributes(params.attributes) {
+			return res, http.StatusUnauthorized, rtc.ErrPermissionDenied
+		}
+		// END OPENVIDU BLOCK
 		if claims.Attributes == nil {
 			claims.Attributes = make(map[string]string, len(params.attributes))
 		}

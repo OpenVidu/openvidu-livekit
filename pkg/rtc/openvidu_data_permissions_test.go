@@ -104,7 +104,6 @@ func TestNilDataPermissionsRestrictNothing(t *testing.T) {
 	var d *DataPermissions
 	require.Nil(t, d.ReceiveFilter())
 	require.True(t, d.CanPublish(dataSender, topicGrants(noTopics), userPacket("chat.moderators.message")))
-	require.False(t, d.SetsReservedAttributes(map[string]string{DataPermissionsAttribute: speakerTopics}))
 	d.Forwarded(dataSender, streamTrailer("s"))
 	d.Forget(dataSender)
 }
@@ -274,11 +273,10 @@ func TestReceiveIsDeniedOutOfThePatterns(t *testing.T) {
 }
 
 func TestOnlyTheServerSetsTheDataAttributes(t *testing.T) {
-	d := NewDataPermissions()
-	require.True(t, d.SetsReservedAttributes(map[string]string{DataPermissionsAttribute: moderatorTopics}))
-	require.True(t, d.SetsReservedAttributes(map[string]string{"openvidu.data.anything": ""}))
-	require.False(t, d.SetsReservedAttributes(map[string]string{"openvidu.agent": "x", "hand": "raised"}))
-	require.False(t, d.SetsReservedAttributes(nil))
+	require.True(t, SetsReservedAttributes(map[string]string{DataPermissionsAttribute: moderatorTopics}))
+	require.True(t, SetsReservedAttributes(map[string]string{"openvidu.data.anything": ""}))
+	require.False(t, SetsReservedAttributes(map[string]string{"openvidu.agent": "x", "hand": "raised"}))
+	require.False(t, SetsReservedAttributes(nil))
 }
 
 func newDataParticipant(d *DataPermissions, topics string) (*ParticipantImpl, *typesfakes.FakeLocalParticipantListener) {
