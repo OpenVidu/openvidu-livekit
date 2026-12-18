@@ -235,7 +235,7 @@ chat with several channels is enforced by the server instead of by its clients. 
 
 ## Running locally
 
-Launch the services of [`openvidu/docker-compose-setup`](./openvidu/docker-compose-setup) (Redis, MongoDB, egress, ingress, MinIO and the optional mongo-express):
+Launch the services of [`openvidu/docker-compose-setup`](./openvidu/docker-compose-setup) (Redis, MongoDB, egress, ingress, MinIO, and a web UI for Redis and another for MongoDB):
 
 ```bash
 docker compose -f openvidu/docker-compose-setup/docker-compose.yml up -d
@@ -248,7 +248,7 @@ export LIVEKIT_CONFIG=$(cat ${PWD}/config.yaml)
 go run ./cmd/server
 ```
 
-Go to `http://localhost:8081` to explore the MongoDB database with mongo-express (`admin` username and `pass` password).
+Explore the MongoDB database with DbGate at `http://localhost:8081`, and Redis with Redis Insight at `http://localhost:8001`. Neither asks for a login.
 
 ## Tests
 

@@ -1,0 +1,131 @@
+// Dependencies of OpenVidu/openvidu-livekit: which ones are updated, and how.
+//
+// The central dependency automation of OpenVidu runs Renovate with this file. The Renovate and
+// Dependabot apps of GitHub do not read it, and the automation does not read renovate.json,
+// which is LiveKit's. Every dependency has one of these types, in `dependencyDashboardCategory`:
+//
+//   1 production    ends inside an artifact that OpenVidu ships: the openvidu-server image
+//   2 manual        new versions are only reported: a person starts the update. None here
+//   3 development   everything else. New versions are merged on their own when the tests pass
+//
+// This repository is a fork of livekit/livekit. What LiveKit brings (most of go.mod, the
+// workflows, the Dockerfile) moves when the fork is synced with a LiveKit release, so the first
+// rule leaves everything out and the next ones bring back only what OpenVidu adds. The base
+// images of the Dockerfile are the exception: they are LiveKit's lines, but they end in our image,
+// so they are kept current between syncs too. A sync that conflicts on them takes the higher
+// version.
+//
+// Major versions are only reported, whatever the type. A dependency that matches no rule has
+// no type, and the automation reports it.
+//
+// The last rule that matches a dependency wins.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  customManagers: [
+    {
+      customType: "regex",
+      description: "The MongoDB image of the analytics integration tests",
+      managerFilePatterns: ["/^openvidu/analytics/testutil/mongo\\.go$/"],
+      matchStrings: ["MongoImage = \"(?<depName>openvidu/mongodb):(?<currentValue>[^\"]+)\""],
+      datasourceTemplate: "docker",
+    },
+  ],
+
+  postUpdateOptions: ["gomodTidy"],
+
+  packageRules: [
+    // --- Left out: what LiveKit brings ----------------------------------------------------
+    {
+      description: "Everything, unless a rule below brings it back",
+      matchPackageNames: ["*"],
+      enabled: false,
+    },
+
+    // --- Type 1 ---------------------------------------------------------------------------
+    {
+      description: "The analytics in MongoDB, and the locks that keep their jobs on one node",
+      matchManagers: ["gomod"],
+      matchDepNames: ["go.mongodb.org/mongo-driver/v2", "github.com/bsm/redislock"],
+      enabled: true,
+      dependencyDashboardCategory: "1 production",
+    },
+    {
+      description: "The Go that builds the server, and the base of its image",
+      matchManagers: ["dockerfile"],
+      matchFileNames: ["Dockerfile"],
+      matchDepNames: ["golang", "alpine"],
+      enabled: true,
+      dependencyDashboardCategory: "1 production",
+    },
+
+    // --- Type 3 ---------------------------------------------------------------------------
+    {
+      description: "Libraries of the OpenVidu tests",
+      matchManagers: ["gomod"],
+      matchDepNames: ["github.com/alicebob/miniredis/v2", "github.com/testcontainers/testcontainers-go"],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      description: "The MongoDB of the analytics integration tests",
+      matchManagers: ["custom.regex"],
+      matchDepNames: ["openvidu/mongodb"],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      // egress and ingress are on the `main` tag of their nightly images: not a version.
+      description: "The services of openvidu/docker-compose-setup, for running the server from the code",
+      matchFileNames: ["openvidu/docker-compose-setup/docker-compose.yml"],
+      matchDepNames: [
+        "docker.io/redis",
+        "redis/redisinsight",
+        "docker.io/openvidu/mongodb",
+        "dbgate/dbgate",
+        "docker.io/openvidu/minio",
+      ],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      // The other workflows are LiveKit's: they publish its releases, or notify its Slack.
+      description: "The actions of the Test workflow, the only one that runs for this fork, and golangci-lint",
+      matchManagers: ["github-actions"],
+      matchFileNames: [".github/workflows/buildtest.yaml"],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      description: "Labels of the GitHub runners, changed by hand",
+      matchDepTypes: ["github-runner"],
+      enabled: false,
+    },
+    {
+      description: "The Go of the Test workflow is the one of the Dockerfile, read by a script",
+      matchManagers: ["github-actions"],
+      matchDepNames: ["go"],
+      enabled: false,
+    },
+
+    // --- Versions -------------------------------------------------------------------------
+    {
+      // OpenVidu rebuilds the same MongoDB as -r1, -r2...
+      description: "Tags of openvidu/mongodb: 8.0.38-r3",
+      matchDepNames: ["openvidu/mongodb", "docker.io/openvidu/mongodb"],
+      versioning: "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(-r(?<build>\\d+))?$",
+    },
+    {
+      description: "MongoDB stays on 8.0, the series of the OpenVidu deployments, until they change it",
+      matchDepNames: ["openvidu/mongodb", "docker.io/openvidu/mongodb"],
+      allowedVersions: "/^8\\.0\\./",
+    },
+    {
+      // The date of the MinIO release, and the rebuild of OpenVidu. The year is read as the
+      // minor, so that a new year is not a major version.
+      description: "Tags of openvidu/minio: RELEASE.2026-12-07T00-10-36Z-r0",
+      matchDepNames: ["docker.io/openvidu/minio"],
+      versioning: "regex:^RELEASE\\.(?<minor>\\d{4})-(?<patch>\\d{2})-(?<build>\\d{2})T\\d{2}-\\d{2}-\\d{2}Z(-r(?<revision>\\d+))?$",
+    },
+  ],
+}

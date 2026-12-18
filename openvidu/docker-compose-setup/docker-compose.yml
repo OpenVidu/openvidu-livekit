@@ -1,10 +1,24 @@
 services:
   redis:
-    image: redis/redis-stack:7.4.0-v8
+    image: docker.io/redis:8.12.2-alpine
     container_name: redis
     ports:
       - 6379:6379
-      - 8001:8001
+
+  # Web UI of Redis, at http://localhost:8001
+  redis-insight:
+    image: redis/redisinsight:3.10.2
+    container_name: redis-insight
+    ports:
+      - 127.0.0.1:8001:5540
+    environment:
+      - RI_ACCEPT_TERMS_AND_CONDITIONS=true
+      - RI_REDIS_HOST=redis
+      - RI_REDIS_PORT=6379
+      - RI_REDIS_ALIAS=OpenVidu
+    depends_on:
+      redis:
+        condition: service_started
 
   egress:
     image: docker.io/openvidu/egress:main
@@ -61,34 +75,18 @@ services:
       - MONGODB_REPLICA_SET_NAME=rs0
       - ALLOW_EMPTY_PASSWORD=yes
 
-  mongo-express:
-    image: mongo-express:1.0-20-alpine3.19
-    container_name: mongo-express
-    network_mode: host
+  # Web UI of MongoDB, at http://localhost:8081
+  dbgate:
+    image: dbgate/dbgate:7.4.0-alpine
+    container_name: dbgate
     ports:
-      - 8081:8081
+      - 127.0.0.1:8081:3000
     environment:
-      - ME_CONFIG_MONGODB_URL=mongodb://localhost:27017/?replicaSet=rs0&readPreference=primaryPreferred
+      - CONNECTIONS=mongo
+      - LABEL_mongo=OpenVidu
+      # The replica set names its member localhost, which is not this container: connect to the member directly.
+      - URL_mongo=mongodb://mongo:27017/?directConnection=true
+      - ENGINE_mongo=mongo@dbgate-plugin-mongo
     depends_on:
       mongo:
-        condition: service_started
-
-  redis-insight-init:
-    image: cplan/alpine-bash-curl-jq:1.0.0
-    container_name: redis-insight-init
-    restart: on-failure
-    network_mode: host
-    entrypoint: []
-    command: [
-        "/bin/bash",
-        "-c",
-        "until $$(curl --output /dev/null --insecure --silent --head --fail localhost:8001/api/databases); do echo 'Waiting for Redis Insight...' && sleep 1; done; \
-        curl --location --request PATCH 'localhost:8001/api/settings/' --header 'Content-Type: application/json' \
-        --data-raw '{\"agreements\":{\"analytics\":false,\"notifications\":false,\"encryption\":false,\"eula\":true}}'; \
-        echo '\n\n---------------------------'; \
-        echo 'Redis Insight EULA accepted'; \
-        echo '---------------------------\n';",
-      ]
-    depends_on:
-      redis:
         condition: service_started
