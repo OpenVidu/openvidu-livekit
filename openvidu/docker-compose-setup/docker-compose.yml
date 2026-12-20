@@ -7,7 +7,7 @@ services:
 
   # Web UI of Redis, at http://localhost:8001
   redis-insight:
-    image: redis/redisinsight:3.10.2
+    image: redis/redisinsight:3.12.0
     container_name: redis-insight
     ports:
       - 127.0.0.1:8001:5540
@@ -53,7 +53,7 @@ services:
         condition: service_started
 
   minio:
-    image: docker.io/openvidu/minio:RELEASE.2026-12-07T00-10-36Z-r0
+    image: docker.io/openvidu/minio:RELEASE.2026-12-10T19-06-49Z-r1
     container_name: minio
     ports:
       - 9000:9000
@@ -65,7 +65,7 @@ services:
       - minio_browser=on
 
   mongo:
-    image: docker.io/openvidu/mongodb:8.0.38-r3
+    image: docker.io/openvidu/mongodb:8.0.38-r5
     container_name: mongo
     ports:
       - 27017:27017
