@@ -35,7 +35,10 @@ if [ ! -f "$dockerfile" ]; then
   exit 1
 fi
 
-version=$(sed -nE 's/^FROM[[:space:]]+golang:([0-9]+\.[0-9]+\.[0-9]+)[^[:space:]]*.*/\1/p' "$dockerfile" | sort -u)
+# BEGIN OPENVIDU BLOCK
+# Our FROM line has a --platform
+version=$(sed -nE 's/^FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?golang:([0-9]+\.[0-9]+\.[0-9]+)[^[:space:]]*.*/\2/p' "$dockerfile" | sort -u)
+# END OPENVIDU BLOCK
 
 if [ -z "$version" ]; then
   echo "$dockerfile: no pinned 'FROM golang:X.Y.Z-...' base image found" >&2
