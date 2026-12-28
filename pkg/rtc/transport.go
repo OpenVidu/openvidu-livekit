@@ -305,6 +305,9 @@ type PCTransport struct {
 	// BEGIN OPENVIDU BLOCK
 	// offers answered since the last media sections request (openvidu_media_sections.go)
 	openviduOffersSinceRequest int
+	// DownTracks that do not send until the client's next offer (openvidu_hold_media.go)
+	openviduHeldMedia       []openviduMediaHolder
+	openviduHeldMediaTimers []*time.Timer
 	// END OPENVIDU BLOCK
 
 	// the following should be accessed only in event processing go routine
@@ -2829,6 +2832,7 @@ func (t *PCTransport) sendUnmatchedMediaRequirement(force bool) error {
 	// enough media section in subsequent offers
 	// BEGIN OPENVIDU BLOCK
 	numAudios, numVideos := t.openviduUnrequestedMediaSections()
+	force = force || t.openviduIsHoldingMedia()
 	// END OPENVIDU BLOCK
 
 	if force || (numAudios+numVideos) != 0 {
@@ -3073,6 +3077,9 @@ func (t *PCTransport) createAndSendAnswer() error {
 		t.params.Logger.Debugw("local answer (unfiltered)", "sdp", answer.SDP)
 	}
 
+	// BEGIN OPENVIDU BLOCK
+	t.openviduHoldMediaUntilNextOffer()
+	// END OPENVIDU BLOCK
 	if err = t.pc.SetLocalDescription(answer); err != nil {
 		prometheus.RecordServiceOperationError("answer", "local_description")
 		return errors.Wrap(err, "setting local description failed")
@@ -3156,6 +3163,10 @@ func (t *PCTransport) handleRemoteOfferReceived(sd *webrtc.SessionDescription, p
 	if err != nil {
 		return errors.Wrap(err, "check remote offer restart ice failed")
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	t.openviduReleaseHeldMedia(offerRestartICE)
+	// END OPENVIDU BLOCK
 
 	if offerRestartICE {
 		t.clearLocalDescriptionSent()

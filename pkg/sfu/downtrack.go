@@ -315,6 +315,8 @@ type DownTrack struct {
 	absCaptureTimeExtID       int
 	// BEGIN OPENVIDU BLOCK
 	midExt atomic.Pointer[midExtension]
+	// openvidu_downtrack_hold.go
+	mediaHeld atomic.Bool
 	// END OPENVIDU BLOCK
 	transceiver               atomic.Pointer[webrtc.RTPTransceiver]
 	writeStream               webrtc.TrackLocalWriter
@@ -2807,6 +2809,9 @@ func (d *DownTrack) onBindAndConnectedChange() {
 		return
 	}
 	writable := d.connected.Load() && d.bindState.Load() == bindStateBound
+	// BEGIN OPENVIDU BLOCK
+	writable = writable && !d.mediaHeld.Load()
+	// END OPENVIDU BLOCK
 	if writable && !d.writable.Load() {
 		d.writableAt.Store(time.Now())
 	}
