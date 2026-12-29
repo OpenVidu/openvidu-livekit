@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bsm/redislock"
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
+	"github.com/livekit/protocol/rpc"
 	"github.com/livekit/psrpc"
+	"github.com/twitchtv/twirp"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
@@ -59,7 +62,7 @@ type reconcileStore interface {
 	IngressStore
 }
 
-// egressUpdater is what the lost-egress fallback of StopEgress (openviduMarkEgressLost) needs from the
+// egressUpdater is what the lost-egress fallback of StopEgress (openviduStopUnansweredEgress) needs from the
 // IO service. IOClient, the narrowed view the egress service holds, does not
 // declare UpdateEgress, but wire binds it to *IOInfoService, which has it.
 type egressUpdater interface {
@@ -235,17 +238,34 @@ func markEgressLost(ctx context.Context, update func(context.Context, *livekit.E
 	return lost, nil
 }
 
-// openviduMarkEgressLost ends a live egress that StopEgress gave up on because no handler received the request:
-// its handler died without reporting the end. err is then psrpc.ErrNoResponse. On the Redis bus, which OpenVidu
-// uses, that is how a request no handler claimed ends, after psrpc's own retries (about 3 s). On NATS it comes
-// wrapped in a NoSubscriberError, the error upstream's retry waits on, which only that broker reports. Any other
-// error means a handler took the request (psrpc.ErrRequestTimedOut when it did not answer in time), so the egress
-// is left as it is. info is the row StopEgress has just read again, so an egress whose handler reported its end
-// meanwhile is never marked lost.
-func (s *EgressService) openviduMarkEgressLost(ctx context.Context, err error, info *livekit.EgressInfo) (*livekit.EgressInfo, bool) {
+// openviduStopUnansweredEgress takes over a StopEgress that no handler of a live egress received, which psrpc reports
+// with psrpc.ErrNoResponse. On the Redis bus, which OpenVidu uses, that is how a request no handler claimed ends, after
+// psrpc's own retries (about 3 s). On NATS it comes wrapped in a NoSubscriberError, the error upstream's retry waits on,
+// which only that broker reports.
+//
+// One unanswered stop does not mean that the handler died: a host or Redis stall of about 3 s swallows it, and the live
+// handler would then record until its room closes while its row says lost. So the stop is sent once more, and the row
+// read again. An egress whose handler answers the second stop, or reports its end meanwhile, is never marked lost. One
+// that still has no handler died without reporting its end, and its row would stay active forever: ending it here makes
+// the stop request the operator's way out.
+func (s *EgressService) openviduStopUnansweredEgress(ctx context.Context, req *livekit.StopEgressRequest) (*livekit.EgressInfo, error) {
+	logger.Warnw("no egress handler answered the stop request, sending it once more", nil, "egressID", req.EgressId)
+	stopped, err := s.launcher.StopEgress(ctx, req)
+	if err == nil {
+		return stopped, nil
+	}
+	info, loadErr := s.io.GetEgress(ctx, &rpc.GetEgressRequest{EgressId: req.EgressId})
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	if info.Status != livekit.EgressStatus_EGRESS_STARTING && info.Status != livekit.EgressStatus_EGRESS_ACTIVE {
+		return nil, twirp.NewError(twirp.FailedPrecondition, fmt.Sprintf("egress with status %s cannot be stopped", info.Status))
+	}
+	// Any other error means that a handler took the request (psrpc.ErrRequestTimedOut when it did not answer in time),
+	// so the egress is left as it is.
 	updater, ok := s.io.(egressUpdater)
-	if !errors.Is(err, psrpc.ErrNoResponse) || !ok || egressEnded(info) {
-		return nil, false
+	if !errors.Is(err, psrpc.ErrNoResponse) || !ok {
+		return nil, err
 	}
 	update := func(ctx context.Context, info *livekit.EgressInfo) error {
 		_, err := updater.UpdateEgress(ctx, info)
@@ -253,10 +273,10 @@ func (s *EgressService) openviduMarkEgressLost(ctx context.Context, err error, i
 	}
 	lost, lostErr := markEgressLost(ctx, update, info, time.Now())
 	if lostErr != nil {
-		return nil, false
+		return nil, err
 	}
 	logger.Warnw("egress lost: no handler answered the stop request, marked as failed", nil, "egressID", info.EgressId)
-	return lost, true
+	return lost, nil
 }
 
 // egressEnded reports whether an egress row is in a terminal status.

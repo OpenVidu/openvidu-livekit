@@ -414,11 +414,10 @@ func (s *EgressService) StopEgress(ctx context.Context, req *livekit.StopEgressR
 			if !errors.As(err, &nse) || time.Now().After(deadline) {
 
 				// BEGIN OPENVIDU BLOCK
-				// No handler received the stop of this live egress (on the Redis bus a plain psrpc.ErrNoResponse, so the
-				// retry above never runs there): it died without reporting its end, and the row would stay active forever.
-				// Ending it here makes the stop request the operator's way out.
-				if lost, ok := s.openviduMarkEgressLost(ctx, err, info); ok {
-					return lost, nil
+				// No handler received the stop of this live egress. On the Redis bus that is a plain psrpc.ErrNoResponse, so
+				// the retry above never runs there: the stop is sent once more, and only then the egress is given up as lost.
+				if errors.Is(err, psrpc.ErrNoResponse) {
+					return s.openviduStopUnansweredEgress(stopCtx, req)
 				}
 				// END OPENVIDU BLOCK
 
