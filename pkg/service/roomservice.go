@@ -176,6 +176,18 @@ func (s *RoomService) DeleteRoom(ctx context.Context, req *livekit.DeleteRoomReq
 	}
 
 	_, err = s.roomClient.DeleteRoom(ctx, s.topicFormatter.RoomTopic(ctx, livekit.RoomName(req.Room)), req)
+
+	// BEGIN OPENVIDU BLOCK
+	// A room stops listening for requests when it starts to close. So nobody answers this one when the room closes by
+	// itself (empty, for example) while the request is on its way, nor its retries when closing the room takes longer
+	// than the first attempt waits (3 s, with a slow Redis). Both ended in a 503 for a room that was already deleted.
+	if err != nil {
+		if exists, existsErr := s.roomStore.RoomExists(ctx, livekit.RoomName(req.Room)); existsErr == nil && !exists {
+			err = nil
+		}
+	}
+	// END OPENVIDU BLOCK
+
 	if err != nil {
 		return nil, err
 	}
