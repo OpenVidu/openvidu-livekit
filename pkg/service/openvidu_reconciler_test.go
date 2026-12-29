@@ -656,7 +656,65 @@ func TestStopEgressMarksLostAnEgressNoHandlerClaimedOnRedis(t *testing.T) {
 	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, info.Status)
 	require.Equal(t, egressLostError, info.Error)
 	require.Equal(t, livekit.EgressStatus_EGRESS_FAILED, f.egressStatus(t, "EG_lost"))
-	require.Equal(t, []string{"EG_lost"}, f.launcher.asked, "upstream retries only a NoSubscriberError")
+	require.Equal(t, []string{"EG_lost", "EG_lost"}, f.launcher.asked, "the stop is sent once more before the egress is given up")
+}
+
+func TestStopEgressSendsTheStopOnceMoreOnRedis(t *testing.T) {
+	for name, tc := range map[string]struct {
+		second error
+		check  func(t *testing.T, info *livekit.EgressInfo, err error)
+	}{
+		"the handler answers": {nil, func(t *testing.T, info *livekit.EgressInfo, err error) {
+			require.NoError(t, err)
+			require.Equal(t, "EG_stalled", info.EgressId)
+		}},
+		"the handler takes it and does not answer in time": {psrpc.ErrRequestTimedOut, func(t *testing.T, _ *livekit.EgressInfo, err error) {
+			require.ErrorIs(t, err, psrpc.ErrRequestTimedOut)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReconcileFixture(t)
+			f.egress(t, "EG_stalled", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
+			// a stall of the host swallows the first request, the live handler gets the second one
+			f.launcher.answers["EG_stalled"] = errNoHandlerClaimed
+			f.launcher.beforeAnswer = func(egressId string) {
+				if len(f.launcher.asked) == 2 {
+					f.launcher.answers[egressId] = tc.second
+				}
+			}
+			io := &ioStub{store: f.store}
+			svc := &EgressService{launcher: f.launcher, io: io}
+
+			info, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_stalled"})
+
+			tc.check(t, info, err)
+			require.Equal(t, []string{"EG_stalled", "EG_stalled"}, f.launcher.asked)
+			require.Equal(t, 0, io.updates, "an egress whose handler is there is not marked lost")
+			require.Equal(t, livekit.EgressStatus_EGRESS_ACTIVE, f.egressStatus(t, "EG_stalled"))
+		})
+	}
+}
+
+func TestStopEgressLeavesAnEgressThatEndedDuringTheSecondStopAloneOnRedis(t *testing.T) {
+	f := newReconcileFixture(t)
+	f.egress(t, "EG_ending", "room", livekit.EgressStatus_EGRESS_ACTIVE, f.now.Add(-time.Hour))
+	f.launcher.answers["EG_ending"] = errNoHandlerClaimed
+	// its handler reports the end while the second stop goes unclaimed
+	f.launcher.beforeAnswer = func(egressId string) {
+		if len(f.launcher.asked) == 2 {
+			f.egress(t, egressId, "room", livekit.EgressStatus_EGRESS_COMPLETE, f.now)
+		}
+	}
+	io := &ioStub{store: f.store}
+	svc := &EgressService{launcher: f.launcher, io: io}
+
+	_, err := svc.StopEgress(recordingCtx(), &livekit.StopEgressRequest{EgressId: "EG_ending"})
+
+	var terr twirp.Error
+	require.ErrorAs(t, err, &terr)
+	require.Equal(t, twirp.FailedPrecondition, terr.Code())
+	require.Equal(t, 0, io.updates, "the end its handler reported is kept")
+	require.Equal(t, livekit.EgressStatus_EGRESS_COMPLETE, f.egressStatus(t, "EG_ending"))
 }
 
 func TestStopEgressLeavesAnEgressThatEndedDuringTheStopAloneOnRedis(t *testing.T) {
