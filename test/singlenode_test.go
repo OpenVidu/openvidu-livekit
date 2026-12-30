@@ -1261,10 +1261,17 @@ func TestDataPublishSlowSubscriber(t *testing.T) {
 			stopWrite.Store(true)
 			<-writeStopped
 			drainSlowSubNotDrop.Store(true)
+
+			// BEGIN OPENVIDU BLOCK
+			// 10 s upstream. This waits for the backlog of about 10,000 messages written while the slow subscriber held the
+			// publisher back to reach the two subscribers that drop nothing. With -race and the go-deadlock mutexes of the Test
+			// workflow, our self-hosted runners took longer than 10 s, while a single CPU of a laptop takes 6.5 to 7.1 s with the
+			// same backlog. Even if all three subtests used up the 60 s, the package would stay within go test's 10 minutes.
 			require.Eventually(t, func() bool {
 				return writeIdx.Load() == fastDataIndex.Load() &&
 					writeIdx.Load() == slowNoDropDataIndex.Load()
-			}, 10*time.Second, 50*time.Millisecond, "writeIdx %d, fast %d, slowNoDrop %d", writeIdx.Load(), fastDataIndex.Load(), slowNoDropDataIndex.Load())
+			}, 60*time.Second, 50*time.Millisecond, "writeIdx %d, fast %d, slowNoDrop %d", writeIdx.Load(), fastDataIndex.Load(), slowNoDropDataIndex.Load())
+			// END OPENVIDU BLOCK
 		})
 	}
 }
