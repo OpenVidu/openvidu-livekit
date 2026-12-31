@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: shogo82148/actions-setup-redis@ae0182647afadb63583dd695f4312b6965fc28df # v1.61.0
+      - uses: shogo82148/actions-setup-redis@6271850858c90683f669ba2e66eb4bd2100c5d99 # v1.66.0
         with:
           redis-version: "6.x"
           auto-start: true
@@ -71,7 +71,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.15.0
+          version: v2.16.0
 
       - name: Test
         run: |
