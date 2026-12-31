@@ -114,6 +114,8 @@ type RoomManager struct {
 	// The data topics that the participants with the attribute openvidu.data.permissions publish
 	// and receive
 	dataPermissions *rtc.DataPermissions
+	// One store write at a time per participant
+	participantStoreLocks participantStoreLocks
 	// END OPENVIDU BLOCK
 
 	subscribePacer *rtc.SubscribePacer
@@ -731,9 +733,17 @@ func (r *RoomManager) StartSession(
 		}
 	}
 
+	// BEGIN OPENVIDU BLOCK
+	unlockStore := r.participantStoreLocks.lock(room.Name(), participant.Identity())
+	// END OPENVIDU BLOCK
+
 	if err = r.roomStore.StoreParticipant(ctx, room.Name(), participant.ToProto()); err != nil {
 		pLogger.Errorw("could not store participant", err)
 	}
+
+	// BEGIN OPENVIDU BLOCK
+	unlockStore()
+	// END OPENVIDU BLOCK
 
 	persistRoomForParticipantCount := func(proto *livekit.Room) {
 		if !participant.Hidden() && !room.IsClosed() {
@@ -752,9 +762,17 @@ func (r *RoomManager) StartSession(
 	participant.AddOnClose(types.ParticipantCloseKeyNormal, func(p types.LocalParticipant) {
 		participantServerClosers.Close()
 
+		// BEGIN OPENVIDU BLOCK
+		unlockStore := r.participantStoreLocks.lock(room.Name(), p.Identity())
+		// END OPENVIDU BLOCK
+
 		if err := r.roomStore.DeleteParticipant(ctx, room.Name(), p.Identity()); err != nil {
 			pLogger.Errorw("could not delete participant", err)
 		}
+
+		// BEGIN OPENVIDU BLOCK
+		unlockStore()
+		// END OPENVIDU BLOCK
 
 		// update room store with new numParticipants
 		proto := room.ToProto()
@@ -858,6 +876,10 @@ func (r *RoomManager) getOrCreateRoom(ctx context.Context, createRoom *livekit.C
 	})
 
 	newRoom.OnParticipantChanged(func(p types.Participant) {
+		// BEGIN OPENVIDU BLOCK
+		defer r.participantStoreLocks.lock(roomName, p.Identity())()
+		// END OPENVIDU BLOCK
+
 		if !p.IsDisconnected() {
 			if err := r.roomStore.StoreParticipant(ctx, roomName, p.ToProto()); err != nil {
 				newRoom.Logger().Errorw("could not handle participant change", err)
