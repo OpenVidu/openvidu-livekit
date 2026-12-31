@@ -872,11 +872,18 @@ func Test_RTPStatsSender_Seed(t *testing.T) {
 			}
 			wg.Wait()
 		}()
+
+		// BEGIN OPENVIDU BLOCK
+		// 10 s upstream. The Test workflow runs this with -race and the go-deadlock mutexes, which capture the call stack, check
+		// the lock order and arm a timer for every lock that each of the 200,000 Seed calls takes. Our self-hosted runners took
+		// longer than 10 s, while a laptop takes 3 s and a single CPU of it 4 s.
+		// The limit is raised, not the work: a deadlock still fails.
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(60 * time.Second):
 			t.Fatal("senders seeding from each other deadlocked")
 		}
+		// END OPENVIDU BLOCK
 	})
 }
 
