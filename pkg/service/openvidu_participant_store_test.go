@@ -24,7 +24,8 @@ import (
 	"github.com/livekit/livekit-server/pkg/telemetry/telemetryfakes"
 )
 
-// slowStore calls beforeWrite right before each write of a participant, which may take its time there.
+// slowStore calls beforeWrite right before each write of a participant, which may take its time there. The same state can be
+// written more than once: the end of the join also stores the participant, from its own goroutine.
 type slowStore struct {
 	*service.LocalStore
 	beforeWrite func(*livekit.ParticipantInfo)
@@ -69,11 +70,12 @@ func joinWithStore(t *testing.T, store *slowStore) types.LocalParticipant {
 
 func TestStoreKeepsTheLastStateOfAParticipant(t *testing.T) {
 	first, second := make(chan struct{}), make(chan struct{})
+	firstWritten, secondWritten := sync.OnceFunc(func() { close(first) }), sync.OnceFunc(func() { close(second) })
 	store := &slowStore{LocalStore: service.NewLocalStore()}
 	store.beforeWrite = func(p *livekit.ParticipantInfo) {
 		switch p.Metadata {
 		case "first":
-			close(first)
+			firstWritten()
 			// the write of the second change overtakes this one, if it can
 			select {
 			case <-second:
@@ -81,7 +83,7 @@ func TestStoreKeepsTheLastStateOfAParticipant(t *testing.T) {
 			case <-time.After(500 * time.Millisecond):
 			}
 		case "second":
-			close(second)
+			secondWritten()
 		}
 	}
 	participant := joinWithStore(t, store)
@@ -99,10 +101,11 @@ func TestStoreKeepsTheLastStateOfAParticipant(t *testing.T) {
 
 func TestStoreKeepsNoParticipantThatLeft(t *testing.T) {
 	writing, left := make(chan struct{}), make(chan struct{})
+	lastWordsWritten := sync.OnceFunc(func() { close(writing) })
 	store := &slowStore{LocalStore: service.NewLocalStore()}
 	store.beforeWrite = func(p *livekit.ParticipantInfo) {
 		if p.Metadata == "last words" {
-			close(writing)
+			lastWordsWritten()
 			// the participant leaves, and is deleted, if it can be
 			select {
 			case <-left:
