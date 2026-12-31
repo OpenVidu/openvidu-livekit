@@ -28,6 +28,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 
 	"github.com/livekit/livekit-server/openvidu/analytics/projection"
 	"github.com/livekit/livekit-server/openvidu/analytics/schema"
@@ -266,12 +267,22 @@ func TestTransientErrorRetriesTheSameBatchFirst(t *testing.T) {
 	require.Equal(t, before, counterValue(w.metrics.dropped, "events", "error"))
 }
 
+// clearedPool is what the driver returns to an operation that was waiting for a connection when its pool was cleared:
+// its own type is not exported, and has neither a code nor labels.
+type clearedPool struct{}
+
+func (clearedPool) Error() string   { return "connection pool for mongo:27017 was cleared" }
+func (clearedPool) Retryable() bool { return true }
+
+var _ driver.RetryablePoolError = clearedPool{}
+
 func TestIsTransient(t *testing.T) {
 	for name, err := range map[string]error{
 		"not primary": mongo.CommandError{Code: 10107, Message: "not primary"},
 		"signing keys not loaded": mongo.CommandError{Code: 211, Name: "KeyNotFound",
 			Message: "No keys found for HMAC that is valid for time"},
-		"deadline": context.DeadlineExceeded,
+		"deadline":     context.DeadlineExceeded,
+		"pool cleared": fmt.Errorf("write: %w", clearedPool{}),
 	} {
 		require.True(t, isTransient(err), name)
 	}

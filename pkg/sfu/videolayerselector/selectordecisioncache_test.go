@@ -82,7 +82,13 @@ func TestSelectorDecisionCacheJumpIsBounded(t *testing.T) {
 		entity += 65535
 		s.AddDropped(entity)
 	}
-	require.Less(t, time.Since(start), time.Second)
+
+	// BEGIN OPENVIDU BLOCK
+	// 1 s upstream. The Test workflow runs this with -race, where these 10,000 jumps take 0.25 s on a laptop and took 1.2 s on
+	// one of our self-hosted runners (0.02 s without -race). The uncapped walk this test is about takes 31 s with -race on the
+	// same laptop (2.8 s without), so a -race run still fails it, while a run without -race no longer does.
+	require.Less(t, time.Since(start), 10*time.Second)
+	// END OPENVIDU BLOCK
 }
 
 func TestSelectorDecisionCacheBoundsExpectations(t *testing.T) {
